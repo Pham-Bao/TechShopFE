@@ -20,6 +20,7 @@ import {
 } from '@mui/material';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ReactComponent as UploadIcon } from '../../../images/upload.svg';
+import { ReactComponent as DownloadIcon } from '../../../images/download.svg';
 import ClearIcon from '@mui/icons-material/Clear';
 import OpenInNewOutlinedIcon from '@mui/icons-material/OpenInNewOutlined';
 import CustomTablePagination from '../../../components/Pagination/CustomTablePagination';
@@ -56,6 +57,7 @@ import PopoverFilterSoQuy from './components/PopoverFilterSoQuy';
 import suggestStore from '../../../stores/suggestStore';
 import CreateOrEditSoQuyDialog from './components/CreateOrEditSoQuyDialog';
 import ButtonOnlyIcon from '../../../components/Button/ButtonOnlyIcon';
+import { DanhSachMaChungTu } from '../../../components/MaChungTu/MaChungTuLink';
 
 const PageSoQuy = () => {
     const today = new Date();
@@ -226,6 +228,19 @@ const PageSoQuy = () => {
         setSelectedRowId(itemSQ?.id);
         setQuyHDOld(itemSQ);
         if (action < TypeAction.DELETE) {
+            // phiếu thu chung nhiều hóa đơn không sửa được
+            const arrMaHD = (itemSQ?.maHoaDonLienQuans ?? '')
+                .split(',')
+                .map((x: string) => x.trim())
+                .filter((x: string) => x !== '');
+            if (new Set(arrMaHD).size > 1) {
+                setObjAlert({
+                    show: true,
+                    type: 2,
+                    mes: 'Phiếu thu này gồm nhiều hóa đơn nên không sửa được. Vui lòng hủy phiếu rồi lập lại.'
+                });
+                return;
+            }
             if (!utils.checkNull(itemSQ?.idBrandname)) {
                 setIsShowModalNapTienBrannName(true);
             } else {
@@ -652,14 +667,14 @@ const PageSoQuy = () => {
                         [
                             {
                                 id: '0',
-                                icon: <Info sx={{ color: '#009EF7' }} />,
+                                icon: <Info sx={{ color: 'var(--color-second)' }} />,
                                 text: 'Xem',
                                 isShow: true
                             },
                             {
                                 id: '1',
                                 text: 'Sửa',
-                                icon: <Edit sx={{ color: '#009EF7' }} />,
+                                icon: <Edit sx={{ color: 'var(--color-second)' }} />,
                                 isShow: abpCustom.isGrandPermission('Pages.QuyHoaDon.Edit')
                             },
                             {
@@ -793,7 +808,7 @@ const PageSoQuy = () => {
                             <Button
                                 variant="outlined"
                                 onClick={exportToExcel}
-                                startIcon={<UploadIcon />}
+                                startIcon={<DownloadIcon />}
                                 sx={{
                                     borderColor: '#CDC9CD!important',
                                     bgcolor: '#fff!important',
@@ -984,7 +999,9 @@ const PageSoQuy = () => {
                                                         {row?.tenNguoiNop}
                                                     </TableCell>
                                                     <TableCell sx={{ minWidth: 80 }}>
-                                                        {utils.Remove_LastComma(row?.maHoaDonLienQuans)}
+                                                        <DanhSachMaChungTu
+                                                            ma={utils.Remove_LastComma(row?.maHoaDonLienQuans)}
+                                                        />
                                                     </TableCell>
                                                     <TableCell align="right">
                                                         {new Intl.NumberFormat('vi-VN').format(row?.tienMat ?? 0)}

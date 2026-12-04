@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Autocomplete,
     Box,
@@ -6,734 +6,557 @@ import {
     Divider,
     Grid,
     IconButton,
-    InputAdornment,
     Paper,
     Stack,
     TextField,
+    Tooltip,
     Typography
 } from '@mui/material';
-
 import { DataGrid, GridColDef } from '@mui/x-data-grid';
-import SaveIcon from '@mui/icons-material/Save';
-import PrintIcon from '@mui/icons-material/Print';
-
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import SearchIcon from '@mui/icons-material/Search';
-import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
-
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { enqueueSnackbar } from 'notistack';
+import { format } from 'date-fns';
+import Cookies from 'js-cookie';
+import { LoaiChungTu } from '../../lib/appconst';
+import KhoHangService from '../../services/kho_hang/KhoHangService';
 import ProductService from '../../services/product/ProductService';
 import { ModelHangHoaDto, PagedProductSearchDto } from '../../services/product/dto';
-import HoaDonService from '../../services/ban_hang/HoaDonService';
-import CreateOrEditDM_TheKhoDto from '../../services/the_kho/dto';
-import { LoaiChungTu } from '../../lib/appconst';
-import PageHoaDonDto from '../../services/ban_hang/PageHoaDonDto';
-import TheKhoService from '../../services/the_kho/sevice';
-import PageHoaDonChiTietDto from '../../services/ban_hang/PageHoaDonChiTietDto';
+import ConfirmDelete from '../../components/AlertDialog/ConfirmDelete';
+import { DanhSachMaChungTu } from '../../components/MaChungTu/MaChungTuLink';
 
-interface IHangHoa {
-    id: string;
-
-    idDonViQuyDoi?: string;
-
+// 1 hàng hóa đang kiểm (theo đơn vị quy đổi)
+interface IDongKiemKe {
+    id: string; // idDonViQuyDoi
+    idHangHoa: string;
     maHang: string;
-
     tenHang: string;
-
-    soLuongTon: number;
-
-    soLuongThucTe: number;
-
-    soLuongLech: number;
-
-    donGia: number;
-
-    giamGia: number;
-
-    ghiChu?: string;
+    maPhieuNhaps: string[]; // phiếu nhập đã hoàn thành có hàng này
+    soLuongTon: number; // tồn phần mềm hiện tại
+    soLuongThucTe: number; // cửa hàng đếm được
+    ghiChu: string;
 }
 
+const parseSo = (text: string) => {
+    const value = Number(text.replace(/\./g, '').replace(/,/g, '.') || 0);
+    return Number.isNaN(value) || value < 0 ? 0 : value;
+};
+
+/**
+ * Lập phiếu kiểm kê: tìm và chọn hàng hóa -> hàng vào ngay bảng kiểm kê (tồn phần mềm, SL thực tế, lệch, ghi chú)
+ * -> Tạm lưu (chưa ảnh hưởng tồn kho) / Xác nhận (cân bằng tồn kho theo SL thực tế) / Hủy.
+ */
 const Page_them_phieu_kiem_ke = () => {
-    const [loading, setLoading] = useState(false);
-    const [isSavingHoaDon, setIsSavingHoaDon] = useState(false);
+    const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const idPhieu = searchParams.get('id'); // mở lại phiếu kiểm kê tạm lưu
+    const idChiNhanh = Cookies.get('IdChiNhanh') ?? null;
 
+    const [maPhieu, setMaPhieu] = useState('');
+    const [ngayLap, setNgayLap] = useState(format(new Date(), "yyyy-MM-dd'T'HH:mm"));
+    const [ghiChu, setGhiChu] = useState('');
+    const [isSaving, setIsSaving] = useState(false);
+    // phiếu kiểm kê cũ (lập theo phiếu nhập): giữ nguyên liên kết khi lưu lại
+    const [idHoaDonCu, setIdHoaDonCu] = useState<string | null>(null);
+
+    const [lstDong, setLstDong] = useState<IDongKiemKe[]>([]);
+    const [isShowConfirm, setIsShowConfirm] = useState(false);
+    const [isShowHuy, setIsShowHuy] = useState(false);
+
+    // tìm hàng hóa (chỉ hàng hóa thường, điện thoại không kiểm kê)
     const [listSearch, setListSearch] = useState<ModelHangHoaDto[]>([]);
-
-    const [listHangHoa, setListHangHoa] = useState<IHangHoa[]>([]);
-
-    const getCookie = (name: string) => {
-        const value = `; ${document.cookie}`;
-        const parts = value.split(`; ${name}=`);
-
-        if (parts.length === 2) {
-            return parts.pop()?.split(';').shift();
-        }
-
-        return undefined;
-    };
-
-    const idChiNhanhChosed = getCookie('IdChiNhanh');
+    const [txtSearch, setTxtSearch] = useState('');
+    const [loading, setLoading] = useState(false);
+    // chỉ nhận kết quả của lần tìm mới nhất
+    const lanTimMoiNhat = useRef(0);
     const getListHangHoa = async (value: string) => {
-        if (!value?.trim()) {
-            setListSearch([]);
-            return;
-        }
-
+        const lanTim = ++lanTimMoiNhat.current;
         setLoading(true);
-
         try {
-            const input = {
+            const data = await ProductService.Get_DMHangHoa({
                 idNhomHangHoas: [],
-                textSearch: value,
+                textSearch: value?.trim() ?? '',
                 idLoaiHangHoa: 1,
+                idChiNhanhs: idChiNhanh ? [idChiNhanh] : [],
                 currentPage: 0,
                 pageSize: 20
-            } as PagedProductSearchDto;
-
-            const data = await ProductService.Get_DMHangHoa(input);
-
-            setListSearch(data?.items ?? []);
+            } as PagedProductSearchDto);
+            if (lanTim === lanTimMoiNhat.current) {
+                setListSearch((data?.items ?? []).filter((x) => x.idDonViQuyDoi));
+            }
         } finally {
-            setLoading(false);
+            if (lanTim === lanTimMoiNhat.current) {
+                setLoading(false);
+            }
         }
     };
 
-    const addHangHoa = (item: any) => {
-        const exist = listHangHoa.find((x) => x.id === item.id);
+    useEffect(() => {
+        if (idPhieu) moPhieuTamLuu(idPhieu);
+    }, [idPhieu]);
 
-        if (exist) {
-            setListHangHoa((prev) =>
-                prev.map((x) =>
-                    x.id === item.id
-                        ? {
-                              ...x,
-                              soLuongThucTe: x.soLuongThucTe + 1,
-                              soLuongLech: x.soLuongThucTe + 1 - x.soLuongTon
-                          }
-                        : x
-                )
-            );
+    // tồn phần mềm + phiếu nhập của các hàng
+    const layThongTinHang = async (idHangHoas: string[]) => {
+        const [ton, phieuNhap] = await Promise.all([
+            KhoHangService.GetTonKho(idHangHoas, idChiNhanh),
+            KhoHangService.GetPhieuNhap_ofHangHoa(idHangHoas, idChiNhanh)
+        ]);
+        return {
+            getTon: (idHangHoa: string) => ton.find((t) => t.idHangHoa === idHangHoa)?.soLuongTon ?? 0,
+            getPhieuNhap: (idHangHoa: string) => phieuNhap.find((t) => t.idHangHoa === idHangHoa)?.maPhieuNhaps ?? []
+        };
+    };
 
+    // phiếu kiểm kê tạm lưu: lấy lại SL thực tế đã nhập, tồn phần mềm tính theo hiện tại
+    const moPhieuTamLuu = async (id: string) => {
+        const phieu = await KhoHangService.GetPhieuKho(id);
+        if (!phieu) return;
+        if (phieu.idLoaiChungTu !== LoaiChungTu.PHIEU_KIEM_KE || phieu.trangThai !== 1) {
+            enqueueSnackbar('Phiếu đã hoàn thành, không sửa được', { variant: 'warning' });
+            navigate('/phieu-kiem-kes');
             return;
         }
+        setMaPhieu(phieu.maHoaDon ?? '');
+        setGhiChu(phieu.ghiChuHD ?? '');
+        setIdHoaDonCu(phieu.idHoaDon ?? null);
+        if (phieu.ngayLapHoaDon) setNgayLap(format(new Date(phieu.ngayLapHoaDon), "yyyy-MM-dd'T'HH:mm"));
 
-        const tonKho = item?.soLuongTon ?? 0;
-        setListHangHoa((prev) => [
-            ...prev,
-            {
-                id: item.id,
-                maHang: item.maHangHoa,
-                tenHang: item.tenHangHoa,
-
-                soLuongTon: tonKho,
-
-                soLuongThucTe: tonKho,
-
-                soLuongLech: 0,
-
-                donGia: item.giaBan || 0,
-
-                giamGia: 0,
-
-                idDonViQuyDoi: item.idDonViQuyDoi,
-
-                ghiChu: ''
-            }
-        ]);
-    };
-
-    const removeItem = (id: string) => {
-        setListHangHoa((prev) => prev.filter((x) => x.id !== id));
-    };
-
-    const changeSoLuongThucTe = (id: string, value: number) => {
-        setListHangHoa((prev) =>
-            prev.map((x) => {
-                if (x.id !== id) return x;
-
-                const slThucTe = Number(value || 0);
-
-                return {
-                    ...x,
-                    soLuongThucTe: slThucTe,
-                    soLuongLech: slThucTe - x.soLuongTon
-                };
-            })
+        const info = await layThongTinHang(phieu.chiTiet.map((x) => x.idHangHoa));
+        setLstDong(
+            phieu.chiTiet.map((x) => ({
+                id: x.idDonViQuyDoi,
+                idHangHoa: x.idHangHoa,
+                maHang: x.maHangHoa,
+                tenHang: x.tenHangHoa,
+                maPhieuNhaps: info.getPhieuNhap(x.idHangHoa),
+                soLuongTon: info.getTon(x.idHangHoa),
+                soLuongThucTe: x.soLuong,
+                ghiChu: x.ghiChu ?? ''
+            }))
         );
     };
 
-    const tongSLThucTe = useMemo(() => {
-        return listHangHoa.reduce((sum, item) => sum + item.soLuongThucTe, 0);
-    }, [listHangHoa]);
+    // chọn hàng: thêm vào bảng kiểm kê, SL thực tế mặc định = tồn (chỉ sửa hàng đếm lệch)
+    const themHang = async (item: ModelHangHoaDto) => {
+        const id = item.idDonViQuyDoi ?? '';
+        if (lstDong.some((x) => x.id === id)) {
+            enqueueSnackbar(`${item.tenHangHoa} đã có trong phiếu kiểm kê`, { variant: 'info' });
+            return;
+        }
+        const idHangHoa = item.idHangHoa ?? item.id ?? '';
+        const info = await layThongTinHang([idHangHoa]);
+        const ton = info.getTon(idHangHoa);
+        setLstDong((prev) =>
+            prev.some((x) => x.id === id)
+                ? prev
+                : [
+                      ...prev,
+                      {
+                          id,
+                          idHangHoa,
+                          maHang: item.maHangHoa ?? '',
+                          tenHang: item.tenHangHoa ?? '',
+                          maPhieuNhaps: info.getPhieuNhap(idHangHoa),
+                          soLuongTon: ton,
+                          soLuongThucTe: ton,
+                          ghiChu: ''
+                      }
+                  ]
+        );
+    };
 
-    const tongHangKiemKe = useMemo(() => {
-        return listHangHoa.length;
-    }, [listHangHoa]);
+    const updateDong = (id: string, change: Partial<IDongKiemKe>) =>
+        setLstDong((prev) => prev.map((x) => (x.id === id ? { ...x, ...change } : x)));
 
-    const tongHangLech = useMemo(() => {
-        return listHangHoa.filter((x) => x.soLuongLech !== 0).length;
-    }, [listHangHoa]);
-
-    const tongHangThieu = useMemo(() => {
-        return listHangHoa.filter((x) => x.soLuongLech < 0).length;
-    }, [listHangHoa]);
-
-    const tongHangThua = useMemo(() => {
-        return listHangHoa.filter((x) => x.soLuongLech > 0).length;
-    }, [listHangHoa]);
-
-    const [hoadon, setHoaDon] = useState<PageHoaDonDto>(
-        new PageHoaDonDto({
-            idKhachHang: null,
-            idLoaiChungTu: LoaiChungTu.PHIEU_KIEM_KE,
-            tenKhachHang: 'Chưa chọn khách'
-        })
-    );
-    const savePhieuKiem = async () => {
-        if (isSavingHoaDon) return;
-
-        setIsSavingHoaDon(true);
-
+    // trangThai: 1.Tạm lưu (chưa ảnh hưởng tồn kho), 3.Hoàn thành (cân bằng tồn kho theo SL thực tế)
+    const savePhieuKiem = async (trangThai: number) => {
+        if (isSaving) return;
+        if (lstDong.length === 0) {
+            enqueueSnackbar('Phiếu kiểm kê chưa có hàng hóa', { variant: 'warning' });
+            return;
+        }
+        setIsSaving(true);
         try {
-            const dataSave = { ...hoadon };
-
-            dataSave.hoaDonChiTiet = listHangHoa.map((item, index) => {
-                const ct = new PageHoaDonChiTietDto({
-                    idHangHoa: item.id as never,
-
-                    idDonViQuyDoi: item.idDonViQuyDoi as never,
-
-                    maHangHoa: item.maHang,
-
-                    tenHangHoa: item.tenHang,
-
-                    giaBan: item.donGia,
-
-                    soLuong: item.soLuongLech
-                });
-
-                ct.stt = index + 1;
-
-                return ct;
+            const result = await KhoHangService.SavePhieuKho({
+                id: idPhieu,
+                idLoaiChungTu: LoaiChungTu.PHIEU_KIEM_KE,
+                idChiNhanh: idChiNhanh,
+                idHoaDon: idHoaDonCu,
+                maHoaDon: maPhieu,
+                ngayLapHoaDon: ngayLap ? new Date(ngayLap).toISOString() : new Date().toISOString(),
+                ghiChuHD: ghiChu,
+                trangThai: trangThai,
+                chiTiet: lstDong.map((x) => ({
+                    idDonViQuyDoi: x.id,
+                    soLuong: x.soLuongThucTe,
+                    tonLuyKe: x.soLuongTon,
+                    ghiChu: x.ghiChu
+                }))
             });
-
-            dataSave.idLoaiChungTu = LoaiChungTu.PHIEU_KIEM_KE;
-            dataSave.idChiNhanh = idChiNhanhChosed ?? undefined;
-            dataSave.ngayLapHoaDon = new Date().toISOString();
-
-            const hoadonDB = await HoaDonService.CreateHoaDon(dataSave);
-
-            if (!hoadonDB) return;
-
-            const listTheKho = listHangHoa.map((item) => {
-                const tonTruoc = item.soLuongTon;
-                const tonSau = item.soLuongThucTe;
-                const lech = tonSau - tonTruoc;
-
-                return new CreateOrEditDM_TheKhoDto({
-                    idHoaDon: hoadonDB.id,
-                    idHangHoa: item.id,
-                    idLoaiChungTu: LoaiChungTu.PHIEU_KIEM_KE,
-                    tonTruoc,
-                    tonSau,
-                    soLuong: lech,
-                    creationTime: new Date().toISOString()
-                });
-            });
-
-            await TheKhoService.CreateTheKho(listTheKho);
-
-            setListHangHoa([]);
-
-            return hoadonDB;
-        } catch (error: any) {
-            console.error(
-                error?.response?.data?.error?.details || error?.response?.data?.error?.message || error?.message
+            if (!result) return;
+            enqueueSnackbar(
+                trangThai === 1
+                    ? `Đã tạm lưu phiếu kiểm kê ${result.maHoaDon ?? ''}`
+                    : `Hoàn thành phiếu kiểm kê ${result.maHoaDon ?? ''}, tồn kho đã được cân bằng`,
+                { variant: 'success' }
             );
+            navigate('/phieu-kiem-kes');
+        } catch (error: any) {
+            // lỗi từ Backend đã được httpService hiển thị
+            if (!error?.response) {
+                enqueueSnackbar(error?.message || 'Lưu phiếu kiểm kê thất bại', { variant: 'error' });
+            }
         } finally {
-            setIsSavingHoaDon(false);
+            setIsSaving(false);
+            setIsShowConfirm(false);
         }
     };
+
+    // Hủy: bỏ phiếu đang lập; phiếu tạm lưu đang mở thì hủy luôn phiếu đó
+    const huyPhieu = async () => {
+        setIsShowHuy(false);
+        if (idPhieu) {
+            try {
+                await KhoHangService.HuyPhieuKho([idPhieu]);
+                enqueueSnackbar(`Đã hủy phiếu kiểm kê ${maPhieu}`, { variant: 'success' });
+            } catch {
+                // lỗi từ Backend đã được httpService hiển thị
+                return;
+            }
+        }
+        navigate('/phieu-kiem-kes');
+    };
+
+    const thongKe = useMemo(
+        () => ({
+            tongThucTe: lstDong.reduce((s, x) => s + x.soLuongThucTe, 0),
+            lech: lstDong.filter((x) => x.soLuongThucTe !== x.soLuongTon).length,
+            thieu: lstDong.filter((x) => x.soLuongThucTe < x.soLuongTon).length,
+            thua: lstDong.filter((x) => x.soLuongThucTe > x.soLuongTon).length
+        }),
+        [lstDong]
+    );
+
     const columns: GridColDef[] = [
         {
             field: 'maHang',
             headerName: 'Mã hàng',
-            width: 140,
+            width: 120,
             sortable: false,
-            renderCell: (params) => (
-                <Typography
-                    sx={{
-                        fontSize: 13,
-                        fontWeight: 700,
-                        color: '#1976d2'
-                    }}>
-                    {params.row.maHang}
-                </Typography>
+            renderCell: (p) => (
+                <Typography sx={{ fontSize: 13, fontWeight: 700, color: 'var(--color-main)' }}>{p.value}</Typography>
             )
         },
-
         {
             field: 'tenHang',
             headerName: 'Tên hàng',
             flex: 1,
-            minWidth: 260,
+            minWidth: 180,
             sortable: false,
-            renderCell: (params) => (
-                <Box
-                    sx={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        justifyContent: 'center',
-                        height: '100%'
-                    }}>
-                    <Typography
-                        noWrap
-                        sx={{
-                            fontSize: 14,
-                            fontWeight: 700
-                        }}>
-                        {params.row.tenHang}
-                    </Typography>
-
-                    <Typography
-                        sx={{
-                            fontSize: 11,
-                            color: '#9ca3af'
-                        }}>
-                        {params.row.ghiChu || '✎ Ghi chú'}
-                    </Typography>
-                </Box>
-            )
-        },
-
-        {
-            field: 'soLuongTon',
-            headerName: 'SL phần mềm',
-            width: 140,
-            sortable: false,
-            align: 'center',
-            headerAlign: 'center',
-            renderCell: (params) => (
-                <Typography
-                    sx={{
-                        fontWeight: 700
-                    }}>
-                    {params.row.soLuongTon}
+            renderCell: (p) => (
+                <Typography noWrap sx={{ fontSize: 14, fontWeight: 700 }} title={p.value}>
+                    {p.value}
                 </Typography>
             )
         },
-
         {
-            field: 'soLuongThucTe',
-            headerName: 'SL thực tế',
-            width: 150,
+            field: 'maPhieuNhaps',
+            headerName: 'Phiếu nhập',
+            width: 160,
+            sortable: false,
+            renderCell: (p) =>
+                p.row.maPhieuNhaps.length > 0 ? (
+                    <Typography noWrap sx={{ fontSize: 13 }} title={p.row.maPhieuNhaps.join(', ')}>
+                        <DanhSachMaChungTu ma={p.row.maPhieuNhaps.join(', ')} />
+                    </Typography>
+                ) : (
+                    <Typography sx={{ fontSize: 12, color: '#9ca3af' }}>Chưa có phiếu nhập</Typography>
+                )
+        },
+        {
+            field: 'soLuongTon',
+            headerName: 'SL tồn phần mềm',
+            width: 130,
             sortable: false,
             align: 'center',
             headerAlign: 'center',
-            renderCell: (params) => (
-                <TextField
-                    type="number"
-                    size="small"
-                    value={params.row.soLuongThucTe}
-                    onChange={(e) => changeSoLuongThucTe(params.row.id, Number(e.target.value))}
-                    sx={{
-                        width: 100,
-                        '& input': {
-                            textAlign: 'center',
-                            fontWeight: 700
-                        }
-                    }}
-                />
-            )
+            renderCell: (p) => <Typography sx={{ fontWeight: 700 }}>{p.value}</Typography>
         },
-
         {
-            field: 'soLuongLech',
-            headerName: 'SL lệch',
+            field: 'soLuongThucTe',
+            headerName: 'SL thực tế',
             width: 120,
             sortable: false,
             align: 'center',
             headerAlign: 'center',
-            renderCell: (params) => (
-                <Typography
-                    sx={{
-                        fontWeight: 800,
-                        color:
-                            params.row.soLuongLech > 0 ? '#16a34a' : params.row.soLuongLech < 0 ? '#dc2626' : '#111827'
-                    }}>
-                    {params.row.soLuongLech > 0 ? `+${params.row.soLuongLech}` : params.row.soLuongLech}
-                </Typography>
+            renderCell: (p) => (
+                <TextField
+                    size="small"
+                    value={p.row.soLuongThucTe}
+                    onChange={(e) => updateDong(p.row.id, { soLuongThucTe: parseSo(e.target.value) })}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onFocus={(e) => e.target.select()}
+                    sx={{ width: 90, '& input': { textAlign: 'center', fontWeight: 700 } }}
+                />
             )
         },
-
+        {
+            field: 'soLuongLech',
+            headerName: 'SL lệch',
+            width: 100,
+            sortable: false,
+            align: 'center',
+            headerAlign: 'center',
+            renderCell: (p) => {
+                const lech = p.row.soLuongThucTe - p.row.soLuongTon;
+                return (
+                    <Typography
+                        sx={{ fontWeight: 800, color: lech < 0 ? '#dc2626' : lech > 0 ? '#16a34a' : '#6b7280' }}>
+                        {lech > 0 ? `+${lech}` : lech}
+                    </Typography>
+                );
+            }
+        },
+        {
+            field: 'ghiChu',
+            headerName: 'Ghi chú',
+            width: 200,
+            sortable: false,
+            renderCell: (p) => (
+                <TextField
+                    size="small"
+                    fullWidth
+                    placeholder="Ghi chú"
+                    value={p.row.ghiChu}
+                    onChange={(e) => updateDong(p.row.id, { ghiChu: e.target.value })}
+                    onKeyDown={(e) => e.stopPropagation()}
+                />
+            )
+        },
         {
             field: 'action',
             headerName: '',
-            width: 60,
+            width: 56,
             sortable: false,
-            renderCell: (params) => (
-                <IconButton
-                    size="small"
-                    onClick={() => removeItem(params.row.id)}
-                    sx={{
-                        color: '#9ca3af',
-                        '&:hover': {
-                            backgroundColor: '#fee2e2',
-                            color: '#dc2626'
-                        }
-                    }}>
-                    <DeleteOutlineIcon sx={{ fontSize: 18 }} />
-                </IconButton>
+            align: 'center',
+            renderCell: (p) => (
+                <Tooltip title="Bỏ khỏi phiếu">
+                    <IconButton
+                        size="small"
+                        onClick={() => setLstDong((prev) => prev.filter((x) => x.id !== p.row.id))}
+                        sx={{ color: '#9ca3af', '&:hover': { backgroundColor: '#fee2e2', color: '#dc2626' } }}>
+                        <DeleteOutlineIcon sx={{ fontSize: 18 }} />
+                    </IconButton>
+                </Tooltip>
             )
         }
     ];
 
+    const dongThongKe = (label: string, value: number, color?: string) => (
+        <Stack direction="row" justifyContent="space-between" sx={{ mb: 1.5 }}>
+            <Typography sx={{ fontSize: 14 }}>{label}</Typography>
+            <Typography sx={{ fontWeight: 700, color }}>{value}</Typography>
+        </Stack>
+    );
+
     return (
-        <Box
-            sx={{
-                background: '#f5f6fa',
-                minHeight: '100vh',
-                p: 2
-            }}>
-            {/* HEADER */}
-            <Paper
-                elevation={0}
-                sx={{
-                    p: 1,
-                    borderRadius: 2,
-                    mb: 2
-                }}>
-                <Stack direction="row" alignItems="center" spacing={1}>
-                    <IconButton>
-                        <ArrowBackIcon />
-                    </IconButton>
+        <>
+            <ConfirmDelete
+                isShow={isShowConfirm}
+                title="Xác nhận kiểm kê"
+                mes={`Tồn kho của ${lstDong.length} mặt hàng sẽ được cân bằng theo số lượng thực tế (${thongKe.lech} mặt hàng lệch). Bạn có chắc chắn muốn hoàn thành phiếu kiểm kê?`}
+                onOk={() => savePhieuKiem(3)}
+                onCancel={() => setIsShowConfirm(false)}
+            />
+            <ConfirmDelete
+                isShow={isShowHuy}
+                title="Hủy phiếu kiểm kê"
+                mes={
+                    idPhieu
+                        ? `Phiếu kiểm kê tạm lưu ${maPhieu} sẽ bị hủy. Bạn có chắc chắn?`
+                        : 'Bỏ phiếu kiểm kê đang lập (chưa lưu)?'
+                }
+                onOk={huyPhieu}
+                onCancel={() => setIsShowHuy(false)}
+            />
+            <Box sx={{ background: '#f5f6fa', minHeight: '100vh', p: 2 }}>
+                <Paper elevation={0} sx={{ p: 1, borderRadius: 2, mb: 2 }}>
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                        <IconButton onClick={() => navigate('/phieu-kiem-kes')}>
+                            <ArrowBackIcon />
+                        </IconButton>
+                        <Typography sx={{ fontWeight: 800, fontSize: 18 }}>
+                            {maPhieu ? `Kiểm kê ${maPhieu}` : 'Lập phiếu kiểm kê'}
+                        </Typography>
+                    </Stack>
+                </Paper>
 
-                    <Typography
-                        sx={{
-                            fontWeight: 800,
-                            fontSize: 18
-                        }}>
-                        Phiếu kiểm kê
-                    </Typography>
-                </Stack>
-            </Paper>
+                <Grid container spacing={2}>
+                    {/* PHẢI: thông tin phiếu kiểm kê */}
+                    <Grid item xs={12} md={4} lg={3.5} sx={{ order: 2 }}>
+                        <Paper elevation={0} sx={{ borderRadius: 2, p: 2, position: 'sticky', top: 16 }}>
+                            <Typography sx={{ fontWeight: 800, mb: 2, textTransform: 'uppercase' }}>
+                                Thông tin phiếu kiểm kê
+                            </Typography>
+                            <TextField
+                                fullWidth
+                                label="Mã phiếu"
+                                size="small"
+                                value={maPhieu || 'Tự động'}
+                                InputProps={{ readOnly: true }}
+                                sx={{ mb: 2 }}
+                            />
+                            <TextField
+                                fullWidth
+                                type="datetime-local"
+                                size="small"
+                                label="Ngày kiểm kê"
+                                InputLabelProps={{ shrink: true }}
+                                value={ngayLap}
+                                onChange={(e) => setNgayLap(e.target.value)}
+                                sx={{ mb: 2 }}
+                            />
+                            <TextField
+                                fullWidth
+                                multiline
+                                rows={3}
+                                label="Ghi chú"
+                                value={ghiChu}
+                                onChange={(e) => setGhiChu(e.target.value)}
+                                sx={{ mb: 2 }}
+                            />
 
-            <Grid container spacing={2}>
-                {/* LEFT */}
-                <Grid item xs={12} md={9}>
-                    <Paper
-                        elevation={0}
-                        sx={{
-                            borderRadius: 2,
-                            overflow: 'hidden'
-                        }}>
-                        {/* SEARCH */}
-                        <Box
-                            sx={{
-                                p: 1,
-                                borderBottom: '1px solid #edf0f5'
-                            }}>
-                            <Stack direction="row" spacing={1}>
+                            <Box sx={{ border: '1px solid #e5e7eb', borderRadius: 2, p: 2 }}>
+                                <Typography sx={{ fontWeight: 800, mb: 2, textTransform: 'uppercase' }}>
+                                    Thông tin kiểm kê
+                                </Typography>
+                                {dongThongKe('SL hàng kiểm kê', lstDong.length, 'var(--color-main)')}
+                                {dongThongKe('Tổng SL thực tế', thongKe.tongThucTe)}
+                                <Divider sx={{ mb: 1.5 }} />
+                                {dongThongKe('SL hàng chênh lệch', thongKe.lech)}
+                                {dongThongKe('SL hàng thiếu', thongKe.thieu, '#dc2626')}
+                                {dongThongKe('SL hàng thừa', thongKe.thua, '#16a34a')}
+                            </Box>
+
+                            <Box sx={{ display: 'flex', gap: 1, mt: 2, flexWrap: 'wrap' }}>
+                                <Button
+                                    variant="outlined"
+                                    color="error"
+                                    onClick={() => setIsShowHuy(true)}
+                                    disabled={isSaving}
+                                    sx={{ flex: '1 1 30%', textTransform: 'none', fontWeight: 700 }}>
+                                    Hủy
+                                </Button>
+                                <Button
+                                    variant="outlined"
+                                    onClick={() => savePhieuKiem(1)}
+                                    disabled={isSaving || lstDong.length === 0}
+                                    sx={{ flex: '1 1 30%', textTransform: 'none', fontWeight: 700 }}>
+                                    Tạm lưu
+                                </Button>
+                                <Button
+                                    variant="contained"
+                                    onClick={() => setIsShowConfirm(true)}
+                                    disabled={isSaving || lstDong.length === 0}
+                                    sx={{
+                                        flex: '1 1 100%',
+                                        backgroundColor: 'var(--color-main)',
+                                        textTransform: 'none',
+                                        fontWeight: 800,
+                                        boxShadow: 'none',
+                                        py: 1.2
+                                    }}>
+                                    {isSaving ? 'Đang lưu...' : 'Xác nhận'}
+                                </Button>
+                            </Box>
+                        </Paper>
+                    </Grid>
+
+                    {/* TRÁI: tìm hàng + bảng kiểm kê */}
+                    <Grid item xs={12} md={8} lg={8.5} sx={{ order: 1 }}>
+                        <Paper elevation={0} sx={{ borderRadius: 2, overflow: 'hidden' }}>
+                            <Box sx={{ p: 1, borderBottom: '1px solid #edf0f5' }}>
                                 <Autocomplete
                                     fullWidth
                                     options={listSearch}
                                     loading={loading}
                                     filterOptions={(x) => x}
-                                    getOptionLabel={(option) => `${option.maHangHoa ?? ''} ${option.tenHangHoa ?? ''}`}
-                                    onInputChange={(_, value) => {
+                                    getOptionLabel={(option) =>
+                                        `${option.maHangHoa ?? ''} - ${option.tenHangHoa ?? ''}`
+                                    }
+                                    // luôn để trống sau khi chọn để chọn tiếp hàng khác
+                                    value={null}
+                                    inputValue={txtSearch}
+                                    onOpen={() => getListHangHoa(txtSearch)}
+                                    onInputChange={(_, value, reason) => {
+                                        if (reason !== 'input') return;
+                                        setTxtSearch(value);
                                         getListHangHoa(value);
                                     }}
                                     onChange={(_, value) => {
-                                        if (value) {
-                                            addHangHoa(value);
-                                        }
+                                        if (!value) return;
+                                        themHang(value);
+                                        setTxtSearch('');
+                                        getListHangHoa('');
                                     }}
+                                    noOptionsText={loading ? 'Đang tải...' : 'Không tìm thấy hàng hóa'}
                                     renderOption={(props, option) => (
-                                        <Box
-                                            component="li"
-                                            {...props}
-                                            sx={{
-                                                display: 'flex',
-                                                alignItems: 'center',
-                                                justifyContent: 'space-between',
-                                                width: '100%',
-                                                py: 1,
-                                                px: 1.5
-                                            }}>
-                                            <Box
-                                                sx={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: 1,
-                                                    overflow: 'hidden'
-                                                }}>
-                                                <Typography
-                                                    sx={{
-                                                        //fontWeight: 500,
-                                                        fontSize: 13,
-                                                        color: '#1976d2',
-                                                        minWidth: 90
-                                                    }}>
-                                                    Mã:{option.maHangHoa}
-                                                </Typography>
-
-                                                <Typography
-                                                    noWrap
-                                                    sx={{
-                                                        fontWeight: 500,
-
-                                                        fontSize: 13,
-                                                        color: '#111827'
-                                                    }}>
+                                        <li {...props} key={option.idDonViQuyDoi}>
+                                            <Box sx={{ width: '100%', py: 0.5 }}>
+                                                <Typography sx={{ fontSize: 14, fontWeight: 700 }}>
                                                     {option.tenHangHoa}
                                                 </Typography>
+                                                <Stack direction="row" spacing={1.5} sx={{ mt: 0.5, flexWrap: 'wrap' }}>
+                                                    <Typography sx={{ fontSize: 12, color: '#6b7280' }}>
+                                                        Mã: {option.maHangHoa}
+                                                    </Typography>
+                                                    <Typography sx={{ fontSize: 12, color: '#2563eb' }}>
+                                                        Tồn: {option.soLuongTon}
+                                                    </Typography>
+                                                    {lstDong.some((x) => x.id === option.idDonViQuyDoi) && (
+                                                        <Typography sx={{ fontSize: 12, color: '#16a34a' }}>
+                                                            Đã có trong phiếu
+                                                        </Typography>
+                                                    )}
+                                                </Stack>
                                             </Box>
-
-                                            <Box
-                                                sx={{
-                                                    background: '#eff6ff',
-                                                    color: '#1976d2',
-                                                    px: 1.2,
-                                                    py: 0.3,
-                                                    borderRadius: 10,
-                                                    fontWeight: 800,
-                                                    fontSize: 12,
-                                                    whiteSpace: 'nowrap'
-                                                }}>
-                                                Tồn: {option.soLuongTon ?? 0}
-                                            </Box>
-                                        </Box>
+                                        </li>
                                     )}
                                     renderInput={(params) => (
                                         <TextField
                                             {...params}
                                             size="small"
-                                            placeholder="Tìm hàng hóa"
-                                            InputProps={{
-                                                ...params.InputProps,
-                                                startAdornment: (
-                                                    <>
-                                                        <InputAdornment position="start">
-                                                            <SearchIcon />
-                                                        </InputAdornment>
-
-                                                        {params.InputProps.startAdornment}
-                                                    </>
-                                                )
-                                            }}
+                                            placeholder="Tìm hàng hóa cần kiểm kê theo mã hoặc tên"
                                         />
                                     )}
                                 />
-
-                                <Button
-                                    variant="outlined"
-                                    startIcon={<UploadFileIcon sx={{ fontSize: 20 }} />}
-                                    sx={{
-                                        height: 42,
-                                        px: 2,
-                                        whiteSpace: 'nowrap',
-                                        textTransform: 'none',
-                                        fontWeight: 700,
-                                        fontSize: 14,
-                                        borderWidth: '1.5px',
-                                        borderColor: '#dbe2ea',
-                                        color: '#374151'
-                                    }}>
-                                    Nhập Excel
-                                </Button>
-
-                                <Button
-                                    variant="contained"
-                                    startIcon={<AddIcon sx={{ fontSize: 20 }} />}
-                                    sx={{
-                                        height: 42,
-                                        px: 2.5,
-                                        whiteSpace: 'nowrap',
-                                        textTransform: 'none',
+                            </Box>
+                            <DataGrid
+                                autoHeight
+                                rows={lstDong}
+                                columns={columns}
+                                hideFooter
+                                disableColumnMenu
+                                disableRowSelectionOnClick
+                                rowHeight={52}
+                                localeText={{ noRowsLabel: 'Tìm và chọn hàng hóa để kiểm kê' }}
+                                sx={{
+                                    border: 0,
+                                    '& .MuiDataGrid-columnHeaders': { background: '#f8fafc' },
+                                    '& .MuiDataGrid-columnHeaderTitle': {
                                         fontWeight: 800,
-                                        fontSize: 14,
-                                        boxShadow: 'none',
-                                        '&:hover': {
-                                            boxShadow: 'none'
-                                        }
-                                    }}>
-                                    Hàng hóa
-                                </Button>
-                            </Stack>
-                        </Box>
-
-                        {/* GRID */}
-                        <DataGrid
-                            autoHeight
-                            rows={listHangHoa}
-                            columns={columns}
-                            hideFooter
-                            disableRowSelectionOnClick
-                            rowHeight={64}
-                            sx={{
-                                border: 0,
-                                '& .MuiDataGrid-columnHeaders': {
-                                    background: '#f8fafc'
-                                }
-                            }}
-                        />
-                    </Paper>
+                                        fontSize: 13,
+                                        color: '#4b5563'
+                                    },
+                                    '& .MuiDataGrid-cell, & .MuiDataGrid-columnHeader': { outline: 'none !important' }
+                                }}
+                            />
+                        </Paper>
+                    </Grid>
                 </Grid>
-
-                {/* RIGHT */}
-                <Grid item xs={12} md={3}>
-                    <Paper
-                        elevation={0}
-                        sx={{
-                            borderRadius: 2,
-                            p: 2,
-                            position: 'sticky',
-                            top: 16,
-                            border: '1px solid #e5e7eb'
-                        }}>
-                        <Typography
-                            sx={{
-                                fontWeight: 800,
-                                mb: 3,
-                                textTransform: 'uppercase'
-                            }}>
-                            Thông tin phiếu
-                        </Typography>
-
-                        <TextField fullWidth label="Mã phiếu" size="small" sx={{ mb: 2 }} />
-
-                        <TextField
-                            fullWidth
-                            type="datetime-local"
-                            size="small"
-                            InputLabelProps={{
-                                shrink: true
-                            }}
-                            defaultValue={new Date().toISOString().slice(0, 16)}
-                            sx={{ mb: 2 }}
-                        />
-
-                        <TextField fullWidth multiline rows={3} label="Ghi chú" sx={{ mb: 2 }} />
-
-                        <Box
-                            sx={{
-                                mt: 2,
-                                border: '1px solid #e5e7eb',
-                                borderRadius: 2,
-                                p: 2
-                            }}>
-                            <Typography
-                                sx={{
-                                    fontWeight: 800,
-                                    mb: 2,
-                                    textTransform: 'uppercase'
-                                }}>
-                                Thông tin kiểm kê
-                            </Typography>
-
-                            <Stack direction="row" justifyContent="space-between" sx={{ mb: 2 }}>
-                                <Typography>Tổng SL thực tế</Typography>
-
-                                <Typography
-                                    sx={{
-                                        color: '#dc2626',
-                                        fontWeight: 800
-                                    }}>
-                                    {tongSLThucTe}
-                                </Typography>
-                            </Stack>
-
-                            <Divider sx={{ mb: 2 }} />
-
-                            <Stack direction="row" justifyContent="space-between" sx={{ mb: 2 }}>
-                                <Typography>SL hàng kiểm kê</Typography>
-
-                                <Typography fontWeight={700}>{tongHangKiemKe}</Typography>
-                            </Stack>
-
-                            <Stack direction="row" justifyContent="space-between" sx={{ mb: 2 }}>
-                                <Typography>SL hàng chênh lệch</Typography>
-
-                                <Typography fontWeight={700}>{tongHangLech}</Typography>
-                            </Stack>
-
-                            <Stack direction="row" justifyContent="space-between" sx={{ mb: 2 }}>
-                                <Typography>SL hàng chưa nhập đủ (thiếu)</Typography>
-
-                                <Typography
-                                    sx={{
-                                        fontWeight: 700,
-                                        color: '#dc2626'
-                                    }}>
-                                    {tongHangThieu}
-                                </Typography>
-                            </Stack>
-
-                            <Stack direction="row" justifyContent="space-between">
-                                <Typography>SL hàng chưa xuất hết (thừa)</Typography>
-
-                                <Typography
-                                    sx={{
-                                        fontWeight: 700,
-                                        color: '#16a34a'
-                                    }}>
-                                    {tongHangThua}
-                                </Typography>
-                            </Stack>
-                        </Box>
-
-                        <Box
-                            sx={{
-                                display: 'flex',
-                                gap: 1,
-                                mt: 2
-                            }}>
-                            <Button
-                                variant="contained"
-                                startIcon={<PrintIcon />}
-                                sx={{
-                                    flex: 3,
-                                    backgroundColor: '#9e9e9e',
-                                    color: '#fff',
-                                    textTransform: 'none',
-                                    fontWeight: 700,
-                                    boxShadow: 'none',
-                                    py: 1.2,
-                                    '&:hover': {
-                                        backgroundColor: '#757575',
-                                        boxShadow: 'none'
-                                    }
-                                }}>
-                                In nháp
-                            </Button>
-
-                            <Button
-                                variant="contained"
-                                startIcon={<SaveIcon />}
-                                onClick={savePhieuKiem}
-                                disabled={isSavingHoaDon}
-                                sx={{
-                                    flex: 7,
-                                    backgroundColor: '#1976d2',
-                                    color: '#fff',
-                                    textTransform: 'none',
-                                    fontWeight: 800,
-                                    boxShadow: 'none',
-                                    py: 1.2,
-                                    opacity: isSavingHoaDon ? 0.7 : 1,
-                                    '&:hover': {
-                                        backgroundColor: '#1565c0',
-                                        boxShadow: 'none'
-                                    }
-                                }}>
-                                {isSavingHoaDon ? 'Đang lưu...' : 'Lưu phiếu nhập'}
-                            </Button>
-                        </Box>
-                    </Paper>
-                </Grid>
-            </Grid>
-        </Box>
+            </Box>
+        </>
     );
 };
 

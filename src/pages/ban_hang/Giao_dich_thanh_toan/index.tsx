@@ -9,9 +9,11 @@ import DeleteSweepOutlinedIcon from '@mui/icons-material/DeleteSweepOutlined';
 import { Search } from '@mui/icons-material';
 import { DataGrid, GridColDef, GridRowSelectionModel } from '@mui/x-data-grid';
 import { ReactComponent as UploadIcon } from '../../../images/upload.svg';
+import { ReactComponent as DownloadIcon } from '../../../images/download.svg';
 import { TextTranslate } from '../../../components/TableLanguage';
 import CustomTablePagination from '../../../components/Pagination/CustomTablePagination';
 import ThongTinHoaDon from '../Hoa_don/ThongTinHoaDon';
+import { useSearchParams } from 'react-router-dom';
 import { AppContext } from '../../../services/chi_nhanh/ChiNhanhContext';
 import { ChiNhanhDto } from '../../../services/chi_nhanh/Dto/chiNhanhDto';
 import { HubConnection, HubConnectionBuilder } from '@microsoft/signalr';
@@ -82,6 +84,20 @@ const GiaoDichThanhToan: React.FC = () => {
         items: []
     });
     const [rowSelectionModel, setRowSelectionModel] = React.useState<GridRowSelectionModel>([]);
+    // mở thẳng chi tiết 1 hóa đơn qua ?id= (ấn giữ mã hóa đơn ở các danh sách khác)
+    const [searchParams, setSearchParams] = useSearchParams();
+    useEffect(() => {
+        const id = searchParams.get('id');
+        if (!id) return;
+        HoaDonService.GetInforHoaDon_byId(id).then((data) => {
+            const hd = data?.[0];
+            if (!hd) return;
+            setIdHoadonChosing(id);
+            setHoaDon({ ...hd, id } as PageHoaDonDto);
+            setOpenDetail(true);
+        });
+        setSearchParams({}, { replace: true });
+    }, [searchParams]);
     useEffect(() => {
         const invoiceHubConnection = new HubConnectionBuilder()
             .withUrl(process.env.REACT_APP_REMOTE_SERVICE_BASE_URL + 'invoiceHub')
@@ -690,7 +706,7 @@ const GiaoDichThanhToan: React.FC = () => {
                             <Button
                                 variant="outlined"
                                 onClick={exportToExcel}
-                                startIcon={<UploadIcon />}
+                                startIcon={<DownloadIcon />}
                                 sx={{
                                     display: abpCustom.isGrandPermission('Pages.HoaDon.Export') ? '' : 'none'
                                 }}
@@ -739,12 +755,12 @@ const GiaoDichThanhToan: React.FC = () => {
                         },
 
                         '& .Mui-selected': {
-                            color: '#1976d2',
+                            color: 'var(--color-main)',
                             fontWeight: 600
                         },
 
                         '& .Mui-selected .MuiSvgIcon-root': {
-                            color: '#1976d2' // tab active icon xanh
+                            color: 'var(--color-main)' // tab active icon xanh
                         }
                     }}>
                     <Tab icon={<AppsIcon />} iconPosition="start" label="Tất cả" />

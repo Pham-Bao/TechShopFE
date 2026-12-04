@@ -23,7 +23,6 @@ import {
     Radio
 } from '@mui/material';
 import { Add, Category, DeleteOutline, LocalOfferOutlined, Search } from '@mui/icons-material';
-import { ReactComponent as FilterIcon } from '../../images/icons/i-filter.svg';
 // prop for send data from parent to child
 import { PropModal, PropConfirmOKCancel } from '../../utils/PropParentToChild';
 import { TextTranslate } from '../../components/TableLanguage';
@@ -60,21 +59,26 @@ import ActionRowSelect from '../../components/DataGrid/ActionRowSelect';
 import { IList } from '../../services/dto/IList';
 import { ModalChuyenNhom } from '../../components/Dialog/modal_chuyen_nhom';
 import abpCustom from '../../components/abp-custom';
-import ActionRow2Button from '../../components/DataGrid/ActionRow2Button';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import { useNavigate } from 'react-router-dom';
 import nhomHangHoaStore from '../../stores/nhomHangHoaStore';
 import { AppContext } from '../../services/chi_nhanh/ChiNhanhContext';
 import { CreateNhatKyThaoTacDto } from '../../services/nhat_ky_hoat_dong/dto/CreateNhatKyThaoTacDto';
 import nhatKyHoatDongService from '../../services/nhat_ky_hoat_dong/nhatKyHoatDongService';
 import Cookies from 'js-cookie';
-import TrangThaiHangSelect from './TrangThaiHangSelect';
+import TrangThaiHangSelect, { listTrangThai } from './TrangThaiHangSelect';
 import PopoverFilterDienThoai from './PopoverFilterDienThoai';
 import { DienThoaiRequestDto } from '../../services/dto/ParamSearchDto';
 import ButtonOnlyIcon from '../../components/Button/ButtonOnlyIcon';
 import bookingStore from '../../stores/bookingStore';
 import CreateOrEditLichHenModal from '../appoinments/components/create-or-edit-lich-hen';
 import suggestStore from '../../stores/suggestStore';
+import MaChungTuLink from '../../components/MaChungTu/MaChungTuLink';
 
 const PageProduct = () => {
+    const navigate = useNavigate();
     const appContext = useContext(AppContext);
     const chiNhanhCurrent = appContext.chinhanhCurrent;
     const [checkAllRow, setCheckAllRow] = useState(false);
@@ -94,7 +98,6 @@ const PageProduct = () => {
     const [lstErrImport, setLstErrImport] = useState<BangBaoLoiFileimportDto[]>([]);
     const [rowSelectionModel, setRowSelectionModel] = React.useState<GridRowSelectionModel>([]);
     const [isShowModalChuyenNhom, setIsShowModalChuyenNhom] = useState(false);
-    const [anchorElFilter, setAnchorElFilter] = useState<any>(null);
     const [anchorElFilterNangCao, setAnchorElFilterNangCao] = useState<any>(null);
 
     const [selectedLoaiDienThoai, setSelectedLoaiDienThoai] = useState<number>(4);
@@ -111,7 +114,8 @@ const PageProduct = () => {
         columnSort: '',
         typeSort: '',
         idLoaiHangHoa: 4,
-        trangThais: [1]
+        // mặc định chỉ hiện máy chưa bán (đổi trong bộ lọc để xem trạng thái khác)
+        trangThais: listTrangThai.filter((x) => x.value === 1).map((x) => x.value)
     });
     const [soLuongTheoTrangThai, setSoLuongTheoTrangThai] = useState<SoLuongTheoTrangThaiBanHangDto[]>([]);
 
@@ -917,6 +921,21 @@ window.onload=function(){
                 renderCell: (params) => (params.value ? format(new Date(params.value), 'dd/MM/yyyy') : '')
             },
             {
+                // mỗi điện thoại phải thuộc 1 phiếu nhập; máy cũ chưa gắn thì gắn qua "Thêm máy có sẵn" ở phiếu nhập
+                field: 'maPhieuNhap',
+                headerName: 'Phiếu nhập',
+                minWidth: 130,
+                flex: 1,
+                renderCell: (params) =>
+                    isKhach ? null : params.value ? (
+                        <MaChungTuLink ma={params.value} idLoaiChungTu={4} sx={{ fontWeight: 600 }} />
+                    ) : (
+                        <Box component="span" sx={{ fontSize: 12, color: '#d97706' }}>
+                            Chưa có phiếu nhập
+                        </Box>
+                    )
+            },
+            {
                 field: 'loi',
                 headerName: 'Lỗi',
                 minWidth: 180,
@@ -945,16 +964,25 @@ window.onload=function(){
                 maxWidth: 160,
                 flex: 1,
                 disableColumnMenu: true,
+                // con mắt: mở trang chi tiết máy (thông tin + nhật ký, sửa máy ở trang đó); in tem; xóa
                 renderCell: (params) => (
-                    <ActionRow2Button
-                        sx={{
-                            ml: 1,
-                            width: 16,
-                            color: '#7e7979',
-                            cursor: 'pointer'
-                        }}
-                        handleClickAction={(type: number) => doActionRow(type, params.row)}
-                    />
+                    <Stack spacing={1} direction={'row'}>
+                        <VisibilityOutlinedIcon
+                            titleAccess="Xem chi tiết"
+                            sx={{ fontSize: 18, color: '#7e7979', cursor: 'pointer' }}
+                            onClick={() => navigate(`/dien-thoai-chi-tiet/${params.row.idDonViQuyDoi}`)}
+                        />
+                        <PrintOutlinedIcon
+                            titleAccess="In"
+                            sx={{ width: '16px', color: '#7e7979', cursor: 'pointer' }}
+                            onClick={() => doActionRow(TypeAction.PRINT, params.row)}
+                        />
+                        <DeleteOutlinedIcon
+                            titleAccess="Xóa"
+                            sx={{ fontSize: 18, color: '#7e7979', cursor: 'pointer' }}
+                            onClick={() => doActionRow(TypeAction.DELETE, params.row)}
+                        />
+                    </Stack>
                 )
             }
         ];
@@ -1134,28 +1162,6 @@ window.onload=function(){
                             </RadioGroup>
                         </FormControl>
 
-                        {/* Filter Mobile */}
-                        {window.screen.width < 768 && (
-                            <Button
-                                aria-describedby="popover-filter"
-                                variant="outlined"
-                                size="small"
-                                onClick={(e) => setAnchorElFilter(e.currentTarget)}
-                                sx={{
-                                    height: 36,
-                                    minWidth: 36,
-                                    px: 1,
-                                    bgcolor: '#fff',
-                                    color: '#666466',
-                                    borderColor: '#E6E1E6',
-                                    '&:hover': {
-                                        bgcolor: '#f8f8f8'
-                                    }
-                                }}>
-                                <FilterIcon />
-                            </Button>
-                        )}
-
                         {/* Filter nâng cao */}
                         <Button
                             variant="outlined"
@@ -1180,7 +1186,7 @@ window.onload=function(){
                         <Button
                             size="small"
                             variant="outlined"
-                            startIcon={<DownIcon />}
+                            startIcon={<UploadIcon />}
                             onClick={onImportShow}
                             className="btnNhapXuat btn-outline-hover"
                             sx={{
@@ -1188,7 +1194,12 @@ window.onload=function(){
                                 minWidth: 95,
                                 bgcolor: '#fff',
                                 color: '#666466',
-                                display: abpCustom.isGrandPermission('Pages.DM_HangHoa.Import') ? '' : 'none'
+                                // điện thoại (loại 4) chỉ nhập qua phiếu nhập: ẩn nhập Excel
+                                display:
+                                    abpCustom.isGrandPermission('Pages.DM_HangHoa.Import') &&
+                                    selectedLoaiDienThoai !== 4
+                                        ? ''
+                                        : 'none'
                             }}>
                             Nhập
                         </Button>
@@ -1197,7 +1208,7 @@ window.onload=function(){
                         <Button
                             size="small"
                             variant="outlined"
-                            startIcon={<UploadIcon />}
+                            startIcon={<DownIcon />}
                             onClick={exportToExcel}
                             className="btnNhapXuat btn-outline-hover"
                             sx={{
@@ -1222,7 +1233,12 @@ window.onload=function(){
                                 minWidth: 160,
                                 fontSize: 14,
                                 whiteSpace: 'nowrap',
-                                display: abpCustom.isGrandPermission('Pages.DM_HangHoa.Create') ? '' : 'none'
+                                // điện thoại (loại 4) chỉ tạo qua phiếu nhập: ẩn thêm máy
+                                display:
+                                    abpCustom.isGrandPermission('Pages.DM_HangHoa.Create') &&
+                                    selectedLoaiDienThoai !== 4
+                                        ? ''
+                                        : 'none'
                             }}>
                             Thêm điện thoại
                         </Button>

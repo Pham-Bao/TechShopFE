@@ -56,17 +56,17 @@ import BangBaoLoiFileImport from '../../components/ImportComponent/BangBaoLoiFil
 import { BangBaoLoiFileimportDto } from '../../services/dto/BangBaoLoiFileimportDto';
 import { ModalChuyenNhom } from '../../components/Dialog/modal_chuyen_nhom';
 import { IList } from '../../services/dto/IList';
-import { format, getYear } from 'date-fns';
+import { format } from 'date-fns';
 import { Guid } from 'guid-typescript';
 import CustomerFilterDrawer from './components/CustomerFilterDrawer';
 import CustomerInfor2 from './components/customer_infor2';
-import ActionRow2Button from '../../components/DataGrid/ActionRow2Button';
+import ModalHoaDonKhachHang from './components/ModalHoaDonKhachHang';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { TypeAction } from '../../lib/appconst';
 import ZaloService from '../../services/zalo/ZaloService';
 import ModalGuiTinNhanZalo from '../zalo/modal_gui_tin_zalo';
 import { TypeErrorImport } from '../../enum/TypeErrorImport';
-import { Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel } from '@mui/material';
-import VisibilityIcon from '@mui/icons-material/Visibility'; // Import icon con mắt
+import { Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
 
 interface CustomerScreenState {
     selectedColumns: Record<string, boolean>;
@@ -107,6 +107,8 @@ interface CustomerScreenState {
     lstErrImport: BangBaoLoiFileimportDto[];
     anchorElFilter: any;
     isShowModalGuiTinZalo?: boolean;
+    // khách đang xem danh sách hóa đơn (null: đóng dialog)
+    khachXemHoaDon?: { id: string; tenKhachHang: string } | null;
 }
 class CustomerScreen extends React.Component<any, CustomerScreenState> {
     constructor(props: any) {
@@ -117,10 +119,10 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                 maKhachHang: true,
                 tenKhachHang: true,
                 soDienThoai: true,
-                ngaySinh: true,
                 tenNhomKhach: true,
                 tongChiTieu: true,
-                conNo: true,
+                noCuaHang: true,
+                cuaHangNo: true,
                 creationTime: false
             },
             originalData: [],
@@ -731,24 +733,6 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                 renderHeader: (params) => <Box sx={{ fontWeight: '700' }}>{params.colDef.headerName}</Box>
             },
             {
-                field: 'ngaySinh',
-                headerName: 'Ngày sinh',
-                minWidth: 120,
-                flex: 1,
-                renderHeader: (params) => <Box sx={{ fontWeight: '700' }}>{params.colDef.headerName}</Box>,
-                renderCell: (params) => {
-                    if (params.value) {
-                        const date = new Date(params.value);
-                        if (getYear(date) === 1000) {
-                            return <Typography variant="body2">{format(date, 'dd/MM')}</Typography>;
-                        } else {
-                            return <Typography variant="body2">{format(date, 'dd/MM/yyyy')}</Typography>;
-                        }
-                    }
-                    return <Typography variant="body2"></Typography>;
-                }
-            },
-            {
                 field: 'tenNhomKhach',
                 minWidth: 150,
                 headerName: 'Nhóm khách',
@@ -770,30 +754,66 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                 )
             },
             {
-                field: 'theGiaTri',
-                minWidth: 150,
-                headerName: 'Thẻ giá trị',
+                // khách / NCC đang nợ cửa hàng (khách còn nợ; NCC nợ lại khi cửa hàng trả dư)
+                field: 'noCuaHang',
+                headerName: 'Nợ cửa hàng',
                 headerAlign: 'right',
+                minWidth: 130,
                 align: 'right',
                 flex: 1,
                 renderHeader: (params) => <Box sx={{ fontWeight: '700' }}>{params.colDef.headerName}</Box>,
                 renderCell: (params) => (
-                    <Box title={params.value} fontSize={'var(--font-size-main)'} textAlign="right" width="100%">
-                        {new Intl.NumberFormat('vi-VN').format(params.value)}
+                    <Box
+                        title={params.value}
+                        color={params.value > 0 ? 'red' : ''}
+                        fontWeight={params.value > 0 ? 700 : 400}>
+                        {new Intl.NumberFormat('vi-VN').format(params.value ?? 0)}
                     </Box>
                 )
             },
             {
-                field: 'conNo',
-                headerName: 'Còn nợ',
+                // cửa hàng đang nợ khách / NCC (còn phải trả NCC; khách trả dư)
+                field: 'cuaHangNo',
+                headerName: 'Cửa hàng còn nợ',
                 headerAlign: 'right',
-                minWidth: 150,
+                minWidth: 130,
                 align: 'right',
                 flex: 1,
+                sortable: false,
                 renderHeader: (params) => <Box sx={{ fontWeight: '700' }}>{params.colDef.headerName}</Box>,
                 renderCell: (params) => (
-                    <Box title={params.value} color={params.value > 0 ? 'red' : ''}>
-                        {new Intl.NumberFormat('vi-VN').format(params.value)}
+                    <Box title={params.value} color={params.value > 0 ? '#d97706' : ''}>
+                        {new Intl.NumberFormat('vi-VN').format(params.value ?? 0)}
+                    </Box>
+                )
+            },
+            {
+                field: 'soHoaDon',
+                headerName: 'Số hóa đơn',
+                minWidth: 150,
+                flex: 1,
+                sortable: false,
+                renderHeader: (params) => <Box sx={{ fontWeight: '700' }}>{params.colDef.headerName}</Box>,
+                renderCell: (params) => (
+                    // hóa đơn bán / hóa đơn sửa đã hoàn thành; bấm để xem danh sách hóa đơn của khách
+                    <Box
+                        title="Xem hóa đơn của khách"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            this.setState({
+                                khachXemHoaDon: {
+                                    id: params.row.id?.toString(),
+                                    tenKhachHang: params.row.tenKhachHang
+                                }
+                            });
+                        }}
+                        sx={{
+                            cursor: 'pointer',
+                            color: 'var(--color-main)',
+                            fontSize: 'var(--font-size-main)',
+                            '&:hover': { textDecoration: 'underline' }
+                        }}>
+                        Bán: {params.row.soHoaDonBan ?? 0} · Sửa: {params.row.soHoaDonSua ?? 0}
                     </Box>
                 )
             },
@@ -813,12 +833,23 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                 field: 'action',
                 headerName: '#',
                 flex: 0.5,
+                minWidth: 70,
                 align: 'center',
                 headerAlign: 'center',
                 disableColumnMenu: true,
                 sortable: false,
                 renderCell: (params) => (
-                    <ActionRow2Button handleClickAction={(type: number) => this.handleClickAction(type, params)} />
+                    // xem chi tiết khách (sửa / xóa thực hiện trong màn chi tiết hoặc chọn nhiều dòng)
+                    <VisibilityOutlinedIcon
+                        titleAccess="Xem khách hàng"
+                        onClick={() => this.setState({ information: true, idkhachHang: params.id.toString() })}
+                        sx={{
+                            fontSize: 20,
+                            color: '#7e7979',
+                            cursor: 'pointer',
+                            '&:hover': { color: 'var(--color-main)' }
+                        }}
+                    />
                 ),
                 renderHeader: (params) => <Box>{params.colDef.headerName}</Box>
             }
@@ -827,6 +858,10 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
 
         return (
             <>
+                <ModalHoaDonKhachHang
+                    khachHang={this.state.khachXemHoaDon ?? null}
+                    onClose={() => this.setState({ khachXemHoaDon: null })}
+                />
                 {this.state.information === false ? (
                     <Grid className="customer-page" container paddingTop={2}>
                         <ModalGuiTinNhanZalo
@@ -863,7 +898,7 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                     <Grid item xs={6} sm={6} lg={4}>
                                         <span className="page-title">Danh sách khách hàng</span>
                                     </Grid>
-                                    <Grid item xs={6} sm={6} lg={6}>
+                                    <Grid item xs={6} sm={6} lg={8} order={{ xs: 2, lg: 2 }}>
                                         <TextField
                                             fullWidth
                                             size="small"
@@ -902,86 +937,11 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                     variant="contained"
                                     sx={{ gap: '3px' }}
                                     className="rounded-4px resize-height">
-                                    <div>
-                                        <Button
-                                            className="border-color btn-outline-hover"
-                                            variant="outlined"
-                                            onClick={this.handleClickOpen}
-                                            sx={{
-                                                textTransform: 'none',
-                                                fontWeight: '400',
-                                                color: '#666466',
-                                                bgcolor: '#fff!important',
-                                                display: abpCustom.isGrandPermission('Pages.KhachHang.Import')
-                                                    ? ''
-                                                    : 'none',
-                                                padding: '6px 12px'
-                                            }}
-                                            startIcon={<VisibilityIcon />}>
-                                            Hiển thị
-                                        </Button>
-                                        <Dialog open={this.state.openDialog} onClose={this.handleClose}>
-                                            <DialogTitle>Chọn các cột hiển thị</DialogTitle>
-                                            <DialogContent>
-                                                <Grid container spacing={2}>
-                                                    {[
-                                                        'maKhachHang',
-                                                        'tenKhachHang',
-                                                        'soDienThoai',
-                                                        'ngaySinh',
-                                                        'tenNhomKhach',
-                                                        'tongChiTieu',
-                                                        'conNo',
-                                                        'creationTime'
-                                                    ].map((column) => (
-                                                        <Grid item xs={6} sm={4} key={column}>
-                                                            <FormControlLabel
-                                                                control={
-                                                                    <Checkbox
-                                                                        checked={this.state.selectedColumns[column]}
-                                                                        onChange={this.handleCheckboxChange(column)}
-                                                                    />
-                                                                }
-                                                                label={
-                                                                    {
-                                                                        maKhachHang: 'Mã khách hàng',
-                                                                        tenKhachHang: 'Tên khách hàng',
-                                                                        soDienThoai: 'Số điện thoại',
-                                                                        ngaySinh: 'Ngày sinh',
-                                                                        tenNhomKhach: 'Nhóm khách hàng',
-                                                                        tongChiTieu: 'Tổng chi tiêu',
-                                                                        conNo: 'Còn nợ',
-                                                                        creationTime: 'Ngày tạo'
-                                                                    }[column]
-                                                                }
-                                                            />
-                                                        </Grid>
-                                                    ))}
-                                                </Grid>
-                                            </DialogContent>
-                                            <DialogActions>
-                                                <button
-                                                    onClick={this.handleClose}
-                                                    className="button-close"
-                                                    style={{
-                                                        backgroundColor: '#dc3546',
-                                                        color: 'white',
-                                                        border: 'none',
-                                                        padding: '10px 20px',
-                                                        cursor: 'pointer',
-                                                        borderRadius: '4px',
-                                                        fontSize: '14px'
-                                                    }}>
-                                                    Đóng
-                                                </button>
-                                            </DialogActions>
-                                        </Dialog>
-                                    </div>
                                     <Button
                                         className="border-color btn-outline-hover"
                                         variant="outlined"
                                         onClick={this.onImportShow}
-                                        startIcon={<img src={DownloadIcon} />}
+                                        startIcon={<img src={UploadIcon} />}
                                         sx={{
                                             textTransform: 'capitalize',
                                             fontWeight: '400',
@@ -997,7 +957,7 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                         onClick={() => {
                                             this.exportToExcel();
                                         }}
-                                        startIcon={<img src={UploadIcon} />}
+                                        startIcon={<img src={DownloadIcon} />}
                                         sx={{
                                             textTransform: 'capitalize',
                                             fontWeight: '400',
@@ -1047,9 +1007,9 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                         <Grid container spacing={2} marginTop={3} columns={13}>
                             <Grid
                                 item
-                                lg={3}
-                                md={3}
-                                sm={3}
+                                lg={2}
+                                md={2}
+                                sm={2}
                                 xs={13}
                                 display={window.screen.width < 768 ? 'none' : 'block'}>
                                 <Box className="page-box-left">
@@ -1110,7 +1070,7 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                     </Box>
                                 </Box>
                             </Grid>
-                            <Grid item lg={10} md={10} sm={10} xs={13}>
+                            <Grid item lg={11} md={11} sm={11} xs={13}>
                                 {this.state.listItemSelectedModel.length > 0 && (
                                     <ActionRowSelect
                                         lstOption={

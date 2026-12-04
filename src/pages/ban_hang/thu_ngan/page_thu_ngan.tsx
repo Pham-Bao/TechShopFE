@@ -13,7 +13,8 @@ import {
     Chip,
     Button,
     useMediaQuery,
-    useTheme
+    useTheme,
+    Tooltip
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import MoreOutlinedIcon from '@mui/icons-material/MoreOutlined';
@@ -96,11 +97,31 @@ import Utils from '../../../utils/utils';
 import { PagedResultDto } from '../../../services/dto/pagedResultDto';
 import ModalHangHoaDienThoai from '../../dien_thoai/ModalPhone';
 import ModalHangHoaDienThoaiSua from '../../dien_thoai/ModalDienThoaiSua';
-import TheKhoService from '../../../services/the_kho/sevice';
 
 import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
+import SaveOutlinedIcon from '@mui/icons-material/SaveOutlined';
+import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
+import HandymanOutlinedIcon from '@mui/icons-material/HandymanOutlined';
+import CategoryOutlinedIcon from '@mui/icons-material/CategoryOutlined';
 import khachHangStore from '../../../stores/khachHangStore';
-import CreateOrEditDM_TheKhoDto from '../../../services/the_kho/dto';
+
+// icon loại hàng hóa hiển thị ở góc trên bên phải ô sản phẩm
+const getIconLoaiHangHoa = (idLoaiHangHoa?: number) => {
+    const sxIcon = { fontSize: 15 };
+    switch (idLoaiHangHoa) {
+        case LoaiHangHoa.HANG_HOA:
+            return { title: 'Hàng hóa', icon: <Inventory2OutlinedIcon sx={sxIcon} /> };
+        case LoaiHangHoa.DICH_VU:
+            return { title: 'Dịch vụ', icon: <HandymanOutlinedIcon sx={sxIcon} /> };
+        case LoaiHangHoa.COMBO:
+            return { title: 'Combo', icon: <CategoryOutlinedIcon sx={sxIcon} /> };
+        case LoaiHangHoa.DIEN_THOAI:
+        case LoaiHangHoa.DIEN_THOAI_SUA:
+            return { title: 'Điện thoại', icon: <PhoneIphoneIcon sx={sxIcon} /> };
+        default:
+            return null;
+    }
+};
 
 export type IPropsPageThuNgan = {
     txtSearch: string;
@@ -118,6 +139,8 @@ export type IPropsPageThuNgan = {
     onSetActiveTabLoaiHoaDon: (idLoaiChungTu: number) => void;
     onAddHoaDon_toCache: () => void;
     onRemoveHoaDon_toCache: () => void;
+    // sau khi lưu nháp: bỏ chọn hóa đơn chờ đang mở để lần sau chọn lại đúng hóa đơn đó vẫn nạp được
+    onLuuNhapHoaDon?: () => void;
 };
 
 export default function PageThuNgan(props: IPropsPageThuNgan) {
@@ -134,12 +157,18 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
         arrIdNhomHangFilter,
         onSetActiveTabLoaiHoaDon,
         onAddHoaDon_toCache,
-        onRemoveHoaDon_toCache
+        onRemoveHoaDon_toCache,
+        onLuuNhapHoaDon
     } = props;
     const firstLoad = useRef(true);
     const firstLoad_changeLoaiHD = useRef(true);
     const firstLoad_resetTab = useRef(true);
     const firstLoad_changeIdInvoiceWaiting = useRef(true);
+    // debounce tìm hàng hóa được hẹn giờ trước khi loaiHoaDon kịp đổi (cấu hình/hóa đơn chờ),
+    // nên phải đọc giá trị mới nhất lúc chạy thay vì giá trị lúc hẹn.
+    const loaiHoaDonRef = useRef(loaiHoaDon);
+    loaiHoaDonRef.current = loaiHoaDon;
+    const requestIdListHangHoa = useRef(0);
     const [anchorDropdownCustomer, setAnchorDropdownCustomer] = useState<null | HTMLElement>(null);
     const [anchorDropdownPhone, setAnchorDropdownPhone] = useState<null | HTMLElement>(null);
     const expandSearchCus = Boolean(anchorDropdownCustomer);
@@ -172,6 +201,10 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
     const [newCus, setNewCus] = useState<CreateOrEditKhachHangDto>({} as CreateOrEditKhachHangDto);
     const [customerChosed, setCustomerChosed] = useState<CreateOrEditKhachHangDto>({} as CreateOrEditKhachHangDto);
     const [phoneChosed, setPhoneChosed] = useState<ModelHangHoaDienThoaiDto | null>(null);
+    // sửa nhanh Nội dung / Lỗi trước sửa / Mật khẩu của máy sửa ngay trên thẻ máy
+    const [phoneEditField, setPhoneEditField] = useState<'noiDung' | 'loi' | 'matKhau' | null>(null);
+    const [phoneEditValue, setPhoneEditValue] = useState('');
+    const cancelPhoneEdit = useRef(false);
     const [triggerModalProduct, setTriggerModalProduct] = useState<PropModal>(new PropModal({ isShow: false }));
     const [pageDataProduct, setPageDataProduct] = useState<PagedResultDto<ModelHangHoaDto>>({
         totalCount: 0,
@@ -224,16 +257,21 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
     };
 
     const getListHangHoa_groupbyNhom = async (txtSearch: string, arrIdNhomHang: string[] = [], loaiHoaDon?: number) => {
+        const requestId = ++requestIdListHangHoa.current;
         setIsLoadingData(true);
         const input = {
             IdNhomHangHoas: arrIdNhomHang,
             TextSearch: txtSearch,
             IdLoaiHangHoa: 0, // all
+            // chỉ dùng để tính số lượng tồn của hàng hóa theo chi nhánh đang bán (không lọc danh sách)
+            IdChiNhanhs: idChiNhanhChosed ? [idChiNhanhChosed] : [],
             CurrentPage: 0,
             idLoaiChungTu: loaiHoaDon,
             PageSize: 50
         } as PagedProductSearchDto;
         const data = await ProductService.GetDMHangHoa_groupByNhom(input);
+        // Bỏ kết quả của request cũ về muộn, tránh ghi đè danh sách của request mới hơn.
+        if (requestId !== requestIdListHangHoa.current) return;
 
         // Hóa đơn sửa: chỉ hiển thị hàng hóa/dịch vụ, không hiển thị Điện thoại (điện thoại để bán,
         // khác với máy sửa của khách - máy sửa chọn riêng ở khu vực thông tin khách/máy phía trên).
@@ -312,18 +350,24 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                 ...hdCache[0]
             });
             setHoaDonChiTiet([...(hdCache[0]?.hoaDonChiTiet ?? [])]);
-            setPhoneChosed(null);
+            // hóa đơn sửa: nạp lại máy sửa đã chọn (trước đây bị bỏ trống khi mở lại hóa đơn chờ)
+            const idMaySua = hdCache[0]?.idHangHoa;
+            if (!utils.checkNull_OrEmpty(idMaySua ?? '') && idMaySua !== Guid.EMPTY) {
+                await GetInforPhone_byId(idMaySua ?? '');
+            } else {
+                setPhoneChosed(null);
+            }
             await GetInforCustomer_byId(hdCache[0]?.idKhachHang ?? Guid.EMPTY);
 
-            onSetActiveTabLoaiHoaDon(hdCache[0]?.idLoaiChungTu ?? LoaiChungTu.HOA_DON_BAN_LE);
+            onSetActiveTabLoaiHoaDon(hdCache[0]?.idLoaiChungTu ?? loaiHoaDon);
         } else {
-            onSetActiveTabLoaiHoaDon(LoaiChungTu.HOA_DON_BAN_LE);
-
+            // Không có hóa đơn chờ: giữ loại hóa đơn (tab) đang chọn, không ép về Hóa đơn bán
+            // (shop có thể đã tắt Hóa đơn bán).
             setHoaDon({
                 ...hoadon,
                 idKhachHang: '',
                 idChiNhanh: idChiNhanhChosed,
-                idLoaiChungTu: LoaiChungTu.HOA_DON_BAN_LE
+                idLoaiChungTu: loaiHoaDon
             });
             setHoaDonChiTiet([]);
         }
@@ -435,6 +479,9 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
             firstLoad_changeLoaiHD.current = false;
             return;
         }
+        // Loại hóa đơn có thể tự đổi sau lần load đầu (cấu hình chỉ bật Hóa đơn sửa, mở hóa đơn chờ/check-in)
+        // -> hóa đơn đang tạo phải mang đúng loại đó, không giữ loại mặc định (Hóa đơn bán) lúc khởi tạo.
+        setHoaDon((prev) => ({ ...prev, idLoaiChungTu: loaiHoaDon }));
         ChangeLoaiHoaDon();
         getListHangHoa_groupbyNhom(txtSearch, arrIdNhomHangFilter, loaiHoaDon);
     }, [loaiHoaDon]);
@@ -606,13 +653,13 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
 
     // only used when change textsearch
     const debounceSearchHangHoa = useRef(
-        debounce(async (txtSearch: string, loaiHoaDon: number) => {
-            getListHangHoa_groupbyNhom(txtSearch, arrIdNhomHangChosed, loaiHoaDon);
+        debounce(async (txtSearch: string) => {
+            getListHangHoa_groupbyNhom(txtSearch, arrIdNhomHangChosed, loaiHoaDonRef.current);
         }, 500)
     ).current;
 
     useEffect(() => {
-        debounceSearchHangHoa(txtSearch, loaiHoaDon);
+        debounceSearchHangHoa(txtSearch);
     }, [txtSearch]);
 
     const removeCTHD = async (item: HoaDonChiTietDto) => {
@@ -635,7 +682,8 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
             soLuong: 1,
             imel: item?.imel,
             mau: item?.mau,
-            expanded: false
+            expanded: false,
+            idLoaiHangHoa: item?.idLoaiHangHoa as unknown as undefined
         });
         const itemCTHD = hoaDonChiTiet?.filter(
             (x) => x.idDonViQuyDoi === item.idDonViQuyDoi && utils.checkNull_OrEmpty(x.idChiTietHoaDon)
@@ -779,6 +827,90 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
         //await CheckCustomer_hasGDV(item?.id ?? '');
     };
 
+    const startEditPhoneField = (field: 'noiDung' | 'loi' | 'matKhau') => {
+        if (Utils.checkNull(phoneChosed?.id) || phoneChosed?.id === Guid.EMPTY) return;
+        cancelPhoneEdit.current = false;
+        setPhoneEditValue(phoneChosed?.[field] ?? '');
+        setPhoneEditField(field);
+    };
+
+    const savePhoneField = async () => {
+        const field = phoneEditField;
+        setPhoneEditField(null);
+        if (!field || !phoneChosed || cancelPhoneEdit.current) return;
+
+        const value = phoneEditValue.trim();
+        if (value === (phoneChosed[field] ?? '')) return;
+
+        const phoneNew = { ...phoneChosed, [field]: value };
+        try {
+            const ok = await ProductService.UpdateThongTinNhanhDienThoai({
+                id: phoneNew.id ?? '',
+                noiDung: phoneNew.noiDung ?? '',
+                loi: phoneNew.loi ?? '',
+                matKhau: phoneNew.matKhau ?? ''
+            });
+            if (ok) {
+                setPhoneChosed(phoneNew);
+                setObjAlert({ show: true, type: 1, mes: 'Cập nhật thông tin máy thành công' });
+            } else {
+                setObjAlert({ show: true, type: 2, mes: 'Không tìm thấy máy để cập nhật' });
+            }
+        } catch {
+            // lỗi từ BE đã được hiển thị qua http interceptor
+        }
+    };
+
+    const renderPhoneQuickField = (label: string, field: 'noiDung' | 'loi' | 'matKhau') => (
+        <Stack
+            direction="row"
+            spacing={0.5}
+            alignItems="center"
+            onClick={(e) => {
+                // không mở dropdown chọn máy khi bấm vào dòng sửa nhanh
+                e.stopPropagation();
+                if (phoneEditField !== field) startEditPhoneField(field);
+            }}>
+            <Typography variant="caption" fontWeight={700} sx={{ whiteSpace: 'nowrap' }}>
+                {label}:
+            </Typography>
+            {phoneEditField === field ? (
+                <TextField
+                    variant="standard"
+                    size="small"
+                    autoFocus
+                    fullWidth
+                    value={phoneEditValue}
+                    onChange={(e) => setPhoneEditValue(e.target.value)}
+                    onBlur={savePhoneField}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            (e.target as HTMLInputElement).blur();
+                        } else if (e.key === 'Escape') {
+                            cancelPhoneEdit.current = true;
+                            (e.target as HTMLInputElement).blur();
+                        }
+                    }}
+                    inputProps={{ style: { fontSize: 12, padding: 0 } }}
+                />
+            ) : (
+                <Typography
+                    variant="caption"
+                    title="Nhấn để sửa"
+                    sx={{
+                        flex: 1,
+                        cursor: 'text',
+                        borderRadius: 0.5,
+                        px: 0.5,
+                        color: phoneChosed?.[field] ? 'inherit' : 'text.disabled',
+                        '&:hover': { bgcolor: 'action.hover', textDecoration: 'underline dotted' }
+                    }}>
+                    {phoneChosed?.[field] || 'Nhấn để nhập'}
+                </Typography>
+            )}
+        </Stack>
+    );
+
     const changePhone = async (item: IListPhone) => {
         setAnchorDropdownPhone(null);
 
@@ -793,6 +925,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
             tenChu: item?.chuMay ?? '',
             noiDung: item?.noiDung ?? '',
             loi: item?.loi ?? '',
+            matKhau: item?.matKhau ?? '',
             pin: item?.pin ?? '',
             imel: item?.imel ?? '',
             idChuSoHuu: item?.idChuSoHuu ?? '',
@@ -906,6 +1039,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
             tenChu: '',
             noiDung: '',
             loi: '',
+            matKhau: '',
             imel: '',
             isShow: false
         });
@@ -1307,38 +1441,15 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                 type: 1,
                 mes: 'Thanh toán hóa đơn thành công'
             });
+            // Phiếu xuất kho cho hàng hóa / điện thoại do Backend tự tạo khi lưu hóa đơn (CreateHoaDon)
             try {
-                const listChiTietHangHoa = hoaDonChiTiet.filter((x) => x?.idHangHoa);
-
-                if (listChiTietHangHoa.length > 0) {
-                    const listTheKho: CreateOrEditDM_TheKhoDto[] = hoaDonChiTiet
-                        .filter((x) => x?.idHangHoa)
-                        .map(
-                            (item) =>
-                                new CreateOrEditDM_TheKhoDto({
-                                    idHangHoa: hoadonDB.idHangHoa as string,
-
-                                    idHoaDon: hoadonDB.id,
-                                    idLoaiChungTu: hoadonDB.idLoaiChungTu,
-
-                                    soLuong: -Math.abs(item.soLuong ?? 0),
-
-                                    tonTruoc: 0,
-                                    tonSau: 0,
-
-                                    ghiChu: `Bán hàng - ${hoadonDB.maHoaDon}`
-                                })
-                        );
-
-                    if (listTheKho.length > 0) {
-                        await TheKhoService.CreateTheKho(listTheKho);
-                    }
-                }
-            } catch (err) {
-                console.error('Lỗi tạo thẻ kho', err);
-            }
-            try {
-                const list = hoaDonChiTiet.filter((x) => x?.idHangHoa);
+                // Chỉ đánh dấu "Đã bán" cho Điện thoại (hàng tồn theo từng máy).
+                // Hàng hóa (phụ kiện) và Dịch vụ không có khái niệm "hết" theo kiểu này.
+                const list = hoaDonChiTiet.filter(
+                    (x) =>
+                        x?.idHangHoa &&
+                        (x.idLoaiHangHoa === LoaiHangHoa.DIEN_THOAI || x.idLoaiHangHoa === LoaiHangHoa.DIEN_THOAI_SUA)
+                );
 
                 for (const item of list) {
                     await ProductService.UpdateTrangThaiDienThoai(item.idHangHoa!, 2);
@@ -1374,6 +1485,8 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
 
             ResetState_AfterSave();
             onRemoveHoaDon_toCache();
+            // cập nhật lại số lượng tồn hiển thị sau khi bán
+            getListHangHoa_groupbyNhom(txtSearch, arrIdNhomHangChosed, loaiHoaDon);
 
             return hoadonDB;
         } catch (error) {
@@ -1382,6 +1495,30 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
             setIsSavingHoaDon(false);
         }
     };
+    // Lưu nháp: cất hóa đơn đang tạo vào "Hóa đơn chờ" (icon giỏ hàng, lưu trên trình duyệt) rồi mở hóa đơn mới
+    const luuNhapHoaDon = async () => {
+        if (isSavingHoaDon) return;
+        const coKhach = !utils.checkNull_OrEmpty(customerChosed?.id ?? '') && customerChosed?.id !== Guid.EMPTY;
+        const coMay = !utils.checkNull_OrEmpty(phoneChosed?.id ?? '') && phoneChosed?.id !== Guid.EMPTY;
+        if (!coKhach && !coMay && (hoaDonChiTiet?.length ?? 0) === 0) {
+            setObjAlert({ show: true, type: 2, mes: 'Hóa đơn chưa có thông tin để lưu nháp' });
+            return;
+        }
+        await AddHD_toCache_IfNotExists();
+        await dbDexie.hoaDon.update(hoadon?.id, {
+            ...hoadon,
+            hoaDonChiTiet: [...(hoaDonChiTiet ?? [])],
+            idKhachHang: coKhach ? customerChosed?.id : hoadon?.idKhachHang ?? null,
+            maKhachHang: coKhach ? customerChosed?.maKhachHang : 'KL',
+            tenKhachHang: coKhach ? customerChosed?.tenKhachHang : 'Chưa chọn khách',
+            soDienThoai: coKhach ? customerChosed?.soDienThoai : '',
+            idHangHoa: coMay ? phoneChosed?.id : hoadon?.idHangHoa ?? null
+        });
+        await ResetState_AfterSave();
+        onLuuNhapHoaDon?.();
+        setObjAlert({ show: true, type: 1, mes: 'Đã lưu nháp vào hóa đơn chờ' });
+    };
+
     const handleBaoGia = async () => {
         try {
             if (!hoadon || !hoaDonChiTiet || hoaDonChiTiet.length === 0) {
@@ -1711,6 +1848,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                     tenChu: objNew?.idChuSoHuu ?? '',
                     noiDung: objNew?.noiDung ?? '',
                     loi: objNew?.loi ?? '',
+                    matKhau: objNew?.matKhau ?? '',
                     pin: objNew?.pin ?? '',
                     imel: objNew?.imel ?? '',
                     idChuSoHuu: objNew?.idChuSoHuu ?? '',
@@ -1858,10 +1996,21 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                 onClose={handleCloseDialog}
                 onOk={handleDialogSubmit}
             /> */}
-            <Grid container minHeight={'86vh'} maxHeight={'86vh'}>
+            <Grid
+                container
+                minHeight={'86vh'}
+                maxHeight={'86vh'}
+                // Mobile: chiếm đúng phần còn lại của màn hình, chỉ danh sách bên trong mới cuộn
+                sx={isMobile ? { height: '100%', minHeight: 0, maxHeight: 'none', flexWrap: 'nowrap' } : undefined}>
                 {!isThanhToanTienMat
                     ? (!isMobile || mobileStep === 'cart') && (
-                          <Grid item lg={7} md={6} xs={12} zIndex={5}>
+                          <Grid
+                              item
+                              lg={7}
+                              md={6}
+                              xs={12}
+                              zIndex={5}
+                              sx={isMobile ? { height: '100%', overflowY: 'auto' } : undefined}>
                               <PaymentsForm
                                   tongPhaiTra={hoadon?.tongThanhToan ?? 0}
                                   onClose={() => setIsThanhToanTienMat(true)}
@@ -1884,8 +2033,14 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                               xs={12}
                               sm={5}
                               borderRight={'1px solid rgb(224, 228, 235)'}
-                              marginTop={{ md: '-64px', sm: '-64px', lg: 0 }}>
-                              <Stack spacing={2} overflow={'auto'} maxHeight={'84vh'}>
+                              marginTop={{ md: '-64px', sm: '-64px', lg: 0 }}
+                              sx={isMobile ? { height: '100%', display: 'flex', flexDirection: 'column' } : undefined}>
+                              <Stack
+                                  spacing={isMobile ? 1.5 : 2}
+                                  overflow={'auto'}
+                                  maxHeight={isMobile ? 'none' : '84vh'}
+                                  flex={isMobile ? 1 : undefined}
+                                  minHeight={isMobile ? 0 : undefined}>
                                   {(nhomHangHoaChosed?.length ?? 0) > 0 && (
                                       <Stack spacing={2}>
                                           <Stack direction={'row'} spacing={2} alignItems={'center'}>
@@ -1932,13 +2087,17 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                                   <Typography fontSize={16} fontWeight={500} marginBottom={0.5}>
                                                       {nhom?.tenNhomHang}
                                                   </Typography>
-                                                  <Grid container spacing={2} paddingRight={2}>
+                                                  <Grid
+                                                      container
+                                                      spacing={isMobile ? 1 : 2}
+                                                      paddingRight={isMobile ? 1 : 2}>
                                                       {nhom?.hangHoas.map((item, index2) => (
                                                           <Grid key={index2} item lg={4} md={6} xs={12} sm={12}>
                                                               <Stack
-                                                                  padding={2}
+                                                                  padding={isMobile ? 1.25 : 2}
                                                                   title={item.tenHangHoa}
                                                                   sx={{
+                                                                      position: 'relative',
                                                                       backgroundColor: 'var(--color-bg)',
                                                                       border: '1px solid transparent',
                                                                       '&:hover': {
@@ -1946,6 +2105,35 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                                                           cursor: 'pointer'
                                                                       }
                                                                   }}>
+                                                                  {getIconLoaiHangHoa(item?.idLoaiHangHoa) && (
+                                                                      <Tooltip
+                                                                          title={
+                                                                              getIconLoaiHangHoa(item?.idLoaiHangHoa)
+                                                                                  ?.title
+                                                                          }>
+                                                                          <Stack
+                                                                              alignItems="center"
+                                                                              justifyContent="center"
+                                                                              onClick={() => choseProduct(item)}
+                                                                              sx={{
+                                                                                  position: 'absolute',
+                                                                                  top: 6,
+                                                                                  right: 6,
+                                                                                  width: 24,
+                                                                                  height: 24,
+                                                                                  borderRadius: '50%',
+                                                                                  bgcolor: '#fff',
+                                                                                  border: '1px solid #E5E7EB',
+                                                                                  color: '#6B7280'
+                                                                              }}>
+                                                                              {
+                                                                                  getIconLoaiHangHoa(
+                                                                                      item?.idLoaiHangHoa
+                                                                                  )?.icon
+                                                                              }
+                                                                          </Stack>
+                                                                      </Tooltip>
+                                                                  )}
                                                                   <Stack
                                                                       spacing={0.5}
                                                                       onClick={() => choseProduct(item)}>
@@ -1956,7 +2144,8 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                                                               overflow: 'hidden',
                                                                               textOverflow: 'ellipsis',
                                                                               whiteSpace: 'nowrap',
-                                                                              width: '100%'
+                                                                              width: '100%',
+                                                                              paddingRight: '24px'
                                                                           }}>
                                                                           {item?.tenHangHoa}
                                                                       </Typography>
@@ -1985,6 +2174,24 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                                                               item?.giaBan as number
                                                                           )}
                                                                       </Typography>
+                                                                      {/* hàng hóa (sạc, ốp...): số lượng tồn tại chi nhánh */}
+                                                                      {item?.idLoaiHangHoa === LoaiHangHoa.HANG_HOA && (
+                                                                          <Typography
+                                                                              variant="caption"
+                                                                              sx={{
+                                                                                  lineHeight: 1,
+                                                                                  fontWeight: 600,
+                                                                                  color:
+                                                                                      (item?.soLuongTon ?? 0) > 0
+                                                                                          ? '#2563eb'
+                                                                                          : '#dc2626'
+                                                                              }}>
+                                                                              Tồn:{' '}
+                                                                              {Intl.NumberFormat('vi-VN').format(
+                                                                                  item?.soLuongTon ?? 0
+                                                                              )}
+                                                                          </Typography>
+                                                                      )}
                                                                   </Stack>
                                                               </Stack>
                                                           </Grid>
@@ -2001,61 +2208,93 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                       direction="row"
                                       alignItems="center"
                                       justifyContent="space-between"
-                                      spacing={2}
+                                      spacing={1.5}
                                       sx={{
-                                          position: 'sticky',
-                                          bottom: 0,
-                                          left: 0,
-                                          right: 0,
+                                          flexShrink: 0,
                                           mt: 1,
-                                          p: 1.5,
+                                          px: 1.5,
+                                          py: 1,
                                           backgroundColor: 'rgb(245 241 241)',
                                           borderTop: '1px solid rgb(224, 228, 235)',
                                           boxSizing: 'border-box'
                                       }}>
-                                      <Stack spacing={0.2} minWidth={0} flex={1}>
+                                      {/* Trái: mỗi dịch vụ 1 dòng (tên - thành tiền) */}
+                                      <Stack minWidth={0} flex={1} title={mobileSummaryText}>
                                           {phoneChosed?.tenHangHoa && (
-                                              <Typography variant="caption" fontWeight={600} noWrap>
+                                              <Typography variant="caption" fontWeight={600} noWrap lineHeight={1.4}>
                                                   {[phoneChosed.tenHangHoa, phoneChosed.dungLuong, phoneChosed.mau]
                                                       .filter(Boolean)
                                                       .join(', ')}
                                               </Typography>
                                           )}
                                           {(hoaDonChiTiet?.length ?? 0) > 0 ? (
-                                              <Typography
-                                                  variant="caption"
-                                                  color="text.secondary"
-                                                  title={mobileSummaryText}
-                                                  sx={{
-                                                      overflow: 'hidden',
-                                                      textOverflow: 'ellipsis',
-                                                      whiteSpace: 'nowrap'
-                                                  }}>
-                                                  {mobileSummaryText}
-                                              </Typography>
+                                              <>
+                                                  {mobileSummaryItems.map((item, index) => (
+                                                      <Stack
+                                                          key={index}
+                                                          direction="row"
+                                                          spacing={1}
+                                                          justifyContent="space-between">
+                                                          <Typography
+                                                              variant="caption"
+                                                              color="text.secondary"
+                                                              noWrap
+                                                              lineHeight={1.4}
+                                                              minWidth={0}>
+                                                              {item?.tenHangHoa ?? ''}
+                                                              {item?.soLuong && item.soLuong > 1
+                                                                  ? ` x${item.soLuong}`
+                                                                  : ''}
+                                                          </Typography>
+                                                          <Typography
+                                                              variant="caption"
+                                                              color="text.secondary"
+                                                              noWrap
+                                                              lineHeight={1.4}
+                                                              flexShrink={0}>
+                                                              {Intl.NumberFormat('vi-VN').format(
+                                                                  item?.thanhTienSauCK ?? item?.donGiaSauCK ?? 0
+                                                              )}
+                                                              đ
+                                                          </Typography>
+                                                      </Stack>
+                                                  ))}
+                                                  {mobileSummaryExtraCount > 0 && (
+                                                      <Typography
+                                                          variant="caption"
+                                                          color="text.secondary"
+                                                          fontStyle="italic"
+                                                          lineHeight={1.4}>
+                                                          +{mobileSummaryExtraCount} dịch vụ khác
+                                                      </Typography>
+                                                  )}
+                                              </>
                                           ) : (
                                               <Typography variant="caption" color="text.secondary">
                                                   Chưa chọn dịch vụ nào
                                               </Typography>
                                           )}
+                                      </Stack>
+                                      {/* Phải: tổng tiền + nút Tiếp tục xếp chồng để tiết kiệm chiều cao */}
+                                      <Stack alignItems="flex-end" spacing={0.5} flexShrink={0}>
                                           <Typography variant="body2" fontWeight={600} noWrap>
                                               {Intl.NumberFormat('vi-VN').format(hoadon?.tongThanhToan ?? 0)}đ
                                           </Typography>
+                                          <Button
+                                              variant="contained"
+                                              size="small"
+                                              disabled={(hoaDonChiTiet?.length ?? 0) === 0}
+                                              onClick={() => setMobileStep('cart')}>
+                                              Tiếp tục
+                                          </Button>
                                       </Stack>
-                                      <Button
-                                          variant="contained"
-                                          sx={{ flexShrink: 0 }}
-                                          disabled={(hoaDonChiTiet?.length ?? 0) === 0}
-                                          onClick={() => setMobileStep('cart')}>
-                                          Tiếp tục
-                                      </Button>
                                   </Stack>
                               )}
                           </Grid>
                       )}
 
                 {(!isMobile || mobileStep === 'cart') && (
-                    <Grid item lg={5} md={6} xs={12} sm={7}>
+                    <Grid item lg={5} md={6} xs={12} sm={7} sx={isMobile ? { height: '100%' } : undefined}>
                         <Stack marginLeft={isMobile ? 0 : 2} height={'100%'}>
                             {isMobile && (
                                 <Stack
@@ -2070,7 +2309,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                     </Typography>
                                 </Stack>
                             )}
-                            <Stack flex={isMobile ? undefined : 1} minHeight={isMobile ? undefined : 0}>
+                            <Stack flex={1} minHeight={0}>
                                 {loaiHoaDon === LoaiChungTu.HOA_DON_BAN_LE ? (
                                     // UI hóa đơn bán lẻ
                                     <Stack
@@ -2164,13 +2403,13 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                             direction="row"
                                             spacing={1.5}
                                             alignItems="flex-start"
-                                            sx={{ cursor: 'pointer', flex: 1 }}
+                                            sx={{ cursor: 'pointer', flex: 1, minWidth: 0 }}
                                             onClick={(event) => {
                                                 setAnchorDropdownPhone(event.currentTarget);
                                             }}>
                                             <Avatar sx={{ width: 36, height: 36 }} />
 
-                                            <Stack spacing={1} flex={1}>
+                                            <Stack spacing={1} flex={1} minWidth={0}>
                                                 {/* 2 cột */}
                                                 <Stack
                                                     direction="row"
@@ -2220,13 +2459,9 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                                 {/* Nội dung + lỗi */}
                                                 {phoneChosed && (
                                                     <Stack spacing={0.5}>
-                                                        <Typography variant="caption">
-                                                            <strong>Nội dung:</strong> {phoneChosed?.noiDung}
-                                                        </Typography>
-
-                                                        <Typography variant="caption">
-                                                            <strong>Lỗi trước sửa:</strong> {phoneChosed?.loi}
-                                                        </Typography>
+                                                        {renderPhoneQuickField('Nội dung', 'noiDung')}
+                                                        {renderPhoneQuickField('Lỗi trước sửa', 'loi')}
+                                                        {renderPhoneQuickField('Mật khẩu', 'matKhau')}
                                                     </Stack>
                                                 )}
                                             </Stack>
@@ -2234,6 +2469,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                         <Button
                                             variant="contained"
                                             size="small"
+                                            sx={{ flexShrink: 0 }}
                                             color={phoneChosed ? 'error' : 'primary'}
                                             onClick={() => {
                                                 if (phoneChosed) {
@@ -2254,11 +2490,7 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                     </Stack>
                                 )}
 
-                                <Stack
-                                    overflow={'auto'}
-                                    flex={isMobile ? '0 1 auto' : 1}
-                                    minHeight={isMobile ? undefined : 0}
-                                    maxHeight={isMobile ? '45vh' : undefined}>
+                                <Stack overflow={'auto'} flex={1} minHeight={0}>
                                     {hoaDonChiTiet
                                         ?.sort((x, y) => {
                                             const a = x.stt;
@@ -2539,10 +2771,34 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                             </Typography>
                                         </Stack>
 
+                                        {/* Lưu nháp vào hóa đơn chờ (icon giỏ hàng) */}
+                                        <Stack
+                                            sx={{
+                                                border: '1px solid var(--color-main)',
+                                                borderRadius: '8px',
+                                                justifyContent: 'center',
+                                                alignItems: 'center',
+                                                color: 'var(--color-main)',
+                                                px: 2,
+                                                py: 1,
+                                                cursor: 'pointer',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                            direction="row"
+                                            onClick={luuNhapHoaDon}
+                                            spacing={1}>
+                                            <SaveOutlinedIcon fontSize="small" />
+                                            <Typography fontSize="14px" fontWeight={500}>
+                                                LƯU NHÁP
+                                            </Typography>
+                                        </Stack>
+
                                         {isSavingHoaDon ? (
                                             <Stack
                                                 sx={{
-                                                    backgroundColor: isThanhToanTienMat ? '#1976d2' : '#e5ebed',
+                                                    backgroundColor: isThanhToanTienMat
+                                                        ? 'var(--color-main)'
+                                                        : '#e5ebed',
                                                     borderRadius: '8px',
                                                     justifyContent: 'center',
                                                     alignItems: 'center',
@@ -2561,7 +2817,9 @@ export default function PageThuNgan(props: IPropsPageThuNgan) {
                                         ) : (
                                             <Stack
                                                 sx={{
-                                                    backgroundColor: isThanhToanTienMat ? '#1976d2' : '#e5ebed',
+                                                    backgroundColor: isThanhToanTienMat
+                                                        ? 'var(--color-main)'
+                                                        : '#e5ebed',
                                                     borderRadius: '8px',
                                                     justifyContent: 'center',
                                                     alignItems: 'center',

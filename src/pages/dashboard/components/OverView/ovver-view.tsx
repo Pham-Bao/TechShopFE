@@ -1,64 +1,100 @@
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
-import CakeRoundedIcon from '@mui/icons-material/CakeRounded';
 import ReceiptIcon from '@mui/icons-material/Receipt';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
+import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
+import PhoneIphoneOutlinedIcon from '@mui/icons-material/PhoneIphoneOutlined';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
+import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import { Grid, Stack, Typography } from '@mui/material';
 import './overViewNew.css';
 import dashboardStore from '../../../../stores/dashboardStore';
 import { observer } from 'mobx-react';
 const OverView = () => {
-    const data = dashboardStore.thongKeSoLuong ?? {
-        tongDoanhThu: 0,
-        tongThucThu: 0,
-        tongKhachHangSinhNhat: 0,
-        tongLichHen: 0
+    const tongLichHen = dashboardStore.thongKeSoLuong?.tongLichHen ?? 0;
+    const tq = dashboardStore.thongKeTongQuan ?? {
+        tongThu: 0,
+        tongChi: 0,
+        thuTruChi: 0,
+        soMayDangBan: 0,
+        soMayDaBan: 0,
+        soMayDangSua: 0,
+        soMayDaSua: 0
     };
 
+    // Thẻ số liệu: nền trắng viền mảnh, icon trong ô vuông màu nhạt
+    // hàng 1: tiền theo sổ quỹ (phiếu thu / chi) + cuộc hẹn; hàng 2: điện thoại
     const arr = [
         {
-            text: 'Khách sinh nhật',
-            color: '#9c27b0',
-            icon: <CakeRoundedIcon color="secondary" sx={{ width: 40, height: 40 }} />,
-            value: data.tongKhachHangSinhNhat,
-            backgroundColor: '#f1e7f3'
+            text: 'Doanh thu (tổng thu)',
+            icon: <ReceiptIcon />,
+            value: tq.tongThu,
+            color: '#2563EB',
+            backgroundColor: '#EFF6FF'
+        },
+        {
+            text: 'Tổng chi',
+            icon: <AccountBalanceWalletOutlinedIcon />,
+            value: tq.tongChi,
+            color: '#DC2626',
+            backgroundColor: '#FEF2F2'
+        },
+        {
+            text: 'Thu - Chi',
+            icon: <AttachMoneyIcon />,
+            value: tq.thuTruChi,
+            color: tq.thuTruChi < 0 ? '#DC2626' : '#059669',
+            backgroundColor: tq.thuTruChi < 0 ? '#FEF2F2' : '#ECFDF5'
         },
         {
             text: 'Tổng cuộc hẹn',
-            color: '#0288d1',
-            icon: <CalendarMonthOutlinedIcon color="info" sx={{ width: 40, height: 40 }} />,
-            value: data.tongLichHen,
-            backgroundColor: '#d6e9f3'
+            icon: <CalendarMonthOutlinedIcon />,
+            value: tongLichHen,
+            color: '#111827',
+            backgroundColor: '#F3F4F6'
         },
         {
-            text: 'Tổng doanh thu',
-            color: '#296fb5',
-            icon: <ReceiptIcon color="primary" sx={{ width: 40, height: 40 }} />,
-            value: data.tongDoanhThu,
-            backgroundColor: '#e8eff5'
+            text: 'Điện thoại đang bày bán',
+            icon: <PhoneIphoneOutlinedIcon />,
+            value: tq.soMayDangBan,
+            color: '#7C3AED',
+            backgroundColor: '#F5F3FF'
         },
         {
-            text: 'Tổng thực thu',
-            icon: <AttachMoneyIcon color="success" sx={{ width: 40, height: 40 }} />,
-            value: data.tongThucThu,
-            color: '#2e7d32',
-            backgroundColor: '#c4ebc6'
+            text: 'Số máy đã bán',
+            icon: <ShoppingBagOutlinedIcon />,
+            value: tq.soMayDaBan,
+            color: '#0891B2',
+            backgroundColor: '#ECFEFF'
+        },
+        {
+            text: 'Điện thoại đang sửa',
+            icon: <BuildOutlinedIcon />,
+            value: tq.soMayDangSua,
+            color: '#D97706',
+            backgroundColor: '#FFFBEB'
+        },
+        {
+            text: 'Số máy đã sửa',
+            icon: <TaskAltOutlinedIcon />,
+            value: tq.soMayDaSua,
+            color: '#16A34A',
+            backgroundColor: '#F0FDF4'
         }
     ];
     return (
         <Grid container spacing={2}>
             {arr?.map((x: any, index: number) => (
-                <Grid item xs={12} sm={12} md={6} lg={3} xl={3} key={index}>
-                    <Stack padding={2} borderRadius={'4px'} sx={{ backgroundColor: x.backgroundColor }}>
-                        <Stack direction={'row'} spacing={2}>
+                <Grid item xs={12} sm={6} md={3} key={index}>
+                    <Stack className="ts-stat" direction={'row'} spacing={2} alignItems={'center'}>
+                        <span className="ts-stat__icon" style={{ color: x.color, backgroundColor: x.backgroundColor }}>
                             {x.icon}
-                            <Stack spacing={1}>
-                                <Typography variant="body1" fontWeight={500} color={x.color}>
-                                    {x.text}
-                                </Typography>
-                                <Typography fontSize={20} fontWeight={500} color={x.color}>
-                                    {new Intl.NumberFormat('vi-VN').format(x.value)}
-                                </Typography>
-                            </Stack>
+                        </span>
+                        <Stack spacing={0.25} minWidth={0}>
+                            <Typography className="ts-stat__label">{x.text}</Typography>
+                            <Typography className="ts-stat__value" sx={{ color: x.value < 0 ? '#DC2626' : undefined }}>
+                                {new Intl.NumberFormat('vi-VN').format(x.value)}
+                            </Typography>
                         </Stack>
                     </Stack>
                 </Grid>
