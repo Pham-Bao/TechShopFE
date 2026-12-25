@@ -773,7 +773,7 @@ class EmployeeScreen extends React.Component {
                     </Grid>
 
                     <Grid container spacing={2} marginTop={3}>
-                        <Grid item xs={12} sm={3} md={3} display={window.screen.width <= 600 ? 'none' : ''}>
+                        <Grid item xs={12} sm={3} md={3} display={{ xs: 'none', sm: 'block' }}>
                             {filterContent}
                         </Grid>
                         <Grid item xs={12} sm={9} md={9}>

@@ -8,6 +8,7 @@ const PhieuKiemKe = () => {
             title="Phiếu kiểm kê"
             idLoaiChungTu={LoaiChungTu.PHIEU_KIEM_KE}
             pathTaoMoi="/kiem-ke/tao-moi"
+            pathTaoMoiDienThoai="/kiem-ke-dien-thoai/tao-moi"
             coTamLuu
         />
     );

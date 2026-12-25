@@ -1009,9 +1009,9 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                 item
                                 lg={2}
                                 md={2}
-                                sm={2}
                                 xs={13}
-                                display={window.screen.width < 768 ? 'none' : 'block'}>
+                                // ẩn panel nhóm khách dưới md (tablet dọc / điện thoại); bảng bên phải chiếm full chiều rộng
+                                display={{ xs: 'none', md: 'block' }}>
                                 <Box className="page-box-left">
                                     <Box
                                         display="flex"
@@ -1070,7 +1070,7 @@ class CustomerScreen extends React.Component<any, CustomerScreenState> {
                                     </Box>
                                 </Box>
                             </Grid>
-                            <Grid item lg={11} md={11} sm={11} xs={13}>
+                            <Grid item lg={11} md={11} xs={13}>
                                 {this.state.listItemSelectedModel.length > 0 && (
                                     <ActionRowSelect
                                         lstOption={

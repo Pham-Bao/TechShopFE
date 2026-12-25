@@ -62,6 +62,27 @@ export interface DienThoaiChuaCoPhieuNhapDto {
     daGiaoDich: boolean;
 }
 
+// máy cần kiểm kê (mọi máy trừ đã bán)
+export interface DienThoaiKiemKeDto {
+    idDonViQuyDoi: string;
+    idHangHoa: string;
+    maHangHoa: string;
+    tenHangHoa: string;
+    imel?: string;
+    mau?: string;
+    dungLuong?: number | null;
+    tinhTrang?: string;
+    trangThai: number; // 1.Chưa bán, 3.Khách hẹn, 4.Cho mượn, 5.Khác
+}
+
+// thông tin thêm của phiếu kiểm kê ở danh sách phiếu
+export interface ThongTinPhieuKiemKeDto {
+    idHoaDon: string;
+    laDienThoai: boolean;
+    soMay: number;
+    soMayKhongThay: number; // > 0: phiếu có vấn đề
+}
+
 // danh sách phiếu nhập
 export interface PhieuNhapListRequestDto {
     textSearch?: string; // mã phiếu, mã / tên nhà cung cấp
@@ -137,6 +158,8 @@ export interface PhieuKhoViewChiTietDto {
     donGiaSauCK: number;
     thanhTienSauCK: number;
     ghiChu?: string;
+    imel?: string;
+    trangThaiMay?: number | null; // dòng điện thoại: trạng thái hiện tại của máy
     dienThoai?: PhieuNhapDienThoaiDto | null;
 }
 
@@ -352,6 +375,17 @@ class KhoHangService {
     };
     GetChiTietCoTheTra = async (idHoaDon: string): Promise<ChiTietTraHangDto[]> => {
         const result = await http.get(`api/services/app/KhoHang/GetChiTietCoTheTra?idHoaDon=${idHoaDon}`);
+        return result.data.result ?? [];
+    };
+    // máy cần kiểm kê: mọi máy trừ đã bán
+    GetDienThoai_KiemKe = async (): Promise<DienThoaiKiemKeDto[]> => {
+        const result = await http.get('api/services/app/KhoHang/GetDienThoai_KiemKe');
+        return result.data.result ?? [];
+    };
+    // loại kiểm kê (hàng hóa / điện thoại) + số máy không thấy của các phiếu kiểm kê
+    GetThongTinPhieuKiemKe = async (idHoaDons: string[]): Promise<ThongTinPhieuKiemKeDto[]> => {
+        if (idHoaDons.length === 0) return [];
+        const result = await http.post('api/services/app/KhoHang/GetThongTinPhieuKiemKe', idHoaDons);
         return result.data.result ?? [];
     };
     GetCauHinhKho = async (): Promise<{ choPhepXuatAm: boolean }> => {

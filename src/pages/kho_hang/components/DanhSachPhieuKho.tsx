@@ -1,5 +1,6 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { Box, Button, Grid, IconButton, SelectChangeEvent, Stack, TextField } from '@mui/material';
+import { Box, Button, Grid, IconButton, Menu, MenuItem, SelectChangeEvent, Stack, TextField } from '@mui/material';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import { Search } from '@mui/icons-material';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteSweepOutlinedIcon from '@mui/icons-material/DeleteSweepOutlined';
@@ -19,7 +20,7 @@ import { HoaDonRequestDto } from '../../../services/dto/ParamSearchDto';
 import { PagedResultDto } from '../../../services/dto/pagedResultDto';
 import PageHoaDonDto from '../../../services/ban_hang/PageHoaDonDto';
 import HoaDonService from '../../../services/ban_hang/HoaDonService';
-import KhoHangService from '../../../services/kho_hang/KhoHangService';
+import KhoHangService, { ThongTinPhieuKiemKeDto } from '../../../services/kho_hang/KhoHangService';
 import AppConsts, { LoaiChungTu } from '../../../lib/appconst';
 import utils from '../../../utils/utils';
 import ModalChiTietPhieuKho from './ModalChiTietPhieuKho';
@@ -30,11 +31,24 @@ type Props = {
     pathTaoMoi?: string; // trang lập phiếu (không có: ẩn nút Lập phiếu)
     labelDoiTuong?: string; // tên cột đối tượng (nhà cung cấp / khách hàng), không có thì ẩn cột
     coTamLuu?: boolean; // hiện cả phiếu tạm lưu, bấm vào phiếu tạm lưu để mở lại và tiếp tục
+    // chỉ kiểm kê: trang lập phiếu kiểm kê điện thoại -> nút Lập phiếu chọn loại (hàng hóa / điện thoại),
+    // danh sách thêm cột Loại kiểm kê, Kết quả
+    pathTaoMoiDienThoai?: string;
 };
 
 // Danh sách phiếu kho dùng chung: xuất kho, kiểm kê, khách trả hàng, trả hàng nhà cung cấp
-const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, labelDoiTuong, coTamLuu }) => {
+const DanhSachPhieuKho: React.FC<Props> = ({
+    title,
+    idLoaiChungTu,
+    pathTaoMoi,
+    labelDoiTuong,
+    coTamLuu,
+    pathTaoMoiDienThoai
+}) => {
     const navigate = useNavigate();
+    // kiểm kê: loại phiếu (hàng hóa / điện thoại) + số máy không thấy, theo id phiếu
+    const [thongTinKiemKe, setThongTinKiemKe] = useState<Record<string, ThongTinPhieuKiemKeDto>>({});
+    const [anchorTaoMoi, setAnchorTaoMoi] = useState<HTMLElement | null>(null);
     const appContext = useContext(AppContext);
     const idChiNhanh = utils.checkNull(appContext.chinhanhCurrent?.id)
         ? Cookies.get('IdChiNhanh') ?? ''
@@ -78,13 +92,23 @@ const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, l
     useEffect(() => {
         (async () => {
             const data = await HoaDonService.GetListHoaDon(paramSearch);
+            const items = data?.items ?? [];
+            if (pathTaoMoiDienThoai) {
+                // lỗi lấy loại phiếu không chặn hiển thị danh sách
+                const thongTin = await KhoHangService.GetThongTinPhieuKiemKe(items.map((x: any) => x.id)).catch(
+                    () => []
+                );
+                setThongTinKiemKe(Object.fromEntries(thongTin.map((x) => [x.idHoaDon, x])));
+            }
             setPageData({
                 totalCount: data?.totalCount ?? 0,
                 totalPage: utils.getTotalPage(data?.totalCount ?? 0, paramSearch.pageSize),
-                items: data?.items ?? []
+                items: items
             });
         })();
     }, [paramSearch]);
+
+    const laPhieuDienThoai = (id?: string) => (id ? thongTinKiemKe[id]?.laDienThoai ?? false : false);
 
     const reload = () => setParamSearch({ ...paramSearch });
 
@@ -98,7 +122,8 @@ const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, l
 
     const openRow = (row: any) => {
         if (coTamLuu && pathTaoMoi && row.trangThai === 1) {
-            navigate(`${pathTaoMoi}?id=${row.id}`);
+            const path = pathTaoMoiDienThoai && laPhieuDienThoai(row.id) ? pathTaoMoiDienThoai : pathTaoMoi;
+            navigate(`${path}?id=${row.id}`);
             return;
         }
         setPhieuChosed(row);
@@ -113,6 +138,39 @@ const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, l
             flex: 0.8,
             renderCell: (params) => (params.value ? format(new Date(params.value), 'dd/MM/yyyy HH:mm') : '')
         },
+        ...(pathTaoMoiDienThoai
+            ? ([
+                  {
+                      field: 'loaiKiemKe',
+                      headerName: 'Loại kiểm kê',
+                      minWidth: 130,
+                      flex: 0.6,
+                      sortable: false,
+                      renderCell: (params) => (laPhieuDienThoai(params.row.id) ? 'Điện thoại' : 'Hàng hóa')
+                  },
+                  {
+                      field: 'ketQuaKiemKe',
+                      headerName: 'Kết quả',
+                      minWidth: 170,
+                      flex: 0.8,
+                      sortable: false,
+                      renderCell: (params) => {
+                          const tt = thongTinKiemKe[params.row.id];
+                          if (!tt?.laDienThoai) return '';
+                          if (params.row.trangThai !== 3) {
+                              return <span style={{ color: '#6b7280' }}>Đang kiểm ({tt.soMay} máy)</span>;
+                          }
+                          return tt.soMayKhongThay > 0 ? (
+                              <span style={{ color: '#dc2626', fontWeight: 700 }}>
+                                  Có vấn đề: thiếu {tt.soMayKhongThay} máy
+                              </span>
+                          ) : (
+                              <span style={{ color: '#16a34a', fontWeight: 700 }}>Đủ máy ({tt.soMay})</span>
+                          );
+                      }
+                  }
+              ] as GridColDef[])
+            : []),
         ...(labelDoiTuong
             ? [
                   {
@@ -174,7 +232,12 @@ const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, l
                 onOk={huyPhieu}
                 onCancel={() => setShowConfirm(false)}
             />
-            <ModalChiTietPhieuKho open={phieuChosed != null} phieu={phieuChosed} onClose={() => setPhieuChosed(null)} />
+            <ModalChiTietPhieuKho
+                open={phieuChosed != null}
+                phieu={phieuChosed}
+                laKiemKeDienThoai={laPhieuDienThoai(phieuChosed?.id)}
+                onClose={() => setPhieuChosed(null)}
+            />
             <Box paddingTop={2}>
                 <Grid container spacing={1} alignItems="center">
                     <Grid item xs={12} lg={6}>
@@ -243,7 +306,35 @@ const DanhSachPhieuKho: React.FC<Props> = ({ title, idLoaiChungTu, pathTaoMoi, l
                                     setParamSearch({ ...paramSearch, fromDate: from, toDate: to, currentPage: 1 });
                                 }}
                             />
-                            {pathTaoMoi && (
+                            {pathTaoMoi && pathTaoMoiDienThoai && (
+                                <>
+                                    <Button
+                                        variant="contained"
+                                        startIcon={<AddIcon />}
+                                        endIcon={<KeyboardArrowDownIcon />}
+                                        onClick={(e) => setAnchorTaoMoi(e.currentTarget)}
+                                        sx={{
+                                            backgroundColor: 'var(--color-main)',
+                                            textTransform: 'none',
+                                            boxShadow: 'none',
+                                            whiteSpace: 'nowrap'
+                                        }}>
+                                        Lập phiếu
+                                    </Button>
+                                    <Menu
+                                        anchorEl={anchorTaoMoi}
+                                        open={Boolean(anchorTaoMoi)}
+                                        onClose={() => setAnchorTaoMoi(null)}
+                                        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                                        transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+                                        <MenuItem onClick={() => navigate(pathTaoMoi)}>Kiểm kê hàng hóa</MenuItem>
+                                        <MenuItem onClick={() => navigate(pathTaoMoiDienThoai)}>
+                                            Kiểm kê điện thoại
+                                        </MenuItem>
+                                    </Menu>
+                                </>
+                            )}
+                            {pathTaoMoi && !pathTaoMoiDienThoai && (
                                 <Button
                                     variant="contained"
                                     startIcon={<AddIcon />}

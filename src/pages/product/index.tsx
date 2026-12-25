@@ -1044,7 +1044,7 @@ const PageProduct = () => {
                     <Tab icon={<VerifiedIcon />} iconPosition="start" label="Dịch vụ" />
                 </Tabs>
                 <Grid container item spacing={2} paddingTop={1} columns={13}>
-                    <Grid item lg={2} md={2} sm={3} xs={13} display={window.screen.width <= 600 ? 'none' : ''}>
+                    <Grid item lg={2} md={2} sm={3} xs={13} display={{ xs: 'none', sm: 'block' }}>
                         {filterContent}
                     </Grid>
                     <Grid item lg={11} md={11} sm={10} xs={13}>

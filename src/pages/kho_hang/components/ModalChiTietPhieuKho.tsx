@@ -4,33 +4,77 @@ import { DataGrid, GridColDef } from '@mui/x-data-grid';
 import { format } from 'date-fns';
 import { useEffect, useState } from 'react';
 import HoaDonService from '../../../services/ban_hang/HoaDonService';
+import KhoHangService from '../../../services/kho_hang/KhoHangService';
 import { LoaiChungTu } from '../../../lib/appconst';
+import { listTrangThai } from '../../dien_thoai/TrangThaiHangSelect';
 
 type Props = {
     open: boolean;
     onClose: () => void;
     phieu?: any; // 1 dòng của danh sách phiếu (spGetListHoaDon)
+    laKiemKeDienThoai?: boolean; // phiếu kiểm kê điện thoại: hiện danh sách máy còn / không thấy
 };
 
 const formatNumber = (value: number) => new Intl.NumberFormat('vi-VN').format(value || 0);
 
-export default function ModalChiTietPhieuKho({ open, onClose, phieu }: Props) {
+export default function ModalChiTietPhieuKho({ open, onClose, phieu, laKiemKeDienThoai }: Props) {
     const [rows, setRows] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const laKiemKe = phieu?.idLoaiChungTu === LoaiChungTu.PHIEU_KIEM_KE;
+    const laDienThoai = laKiemKe && !!laKiemKeDienThoai;
 
     useEffect(() => {
         if (!open || !phieu?.id) return;
         (async () => {
             setLoading(true);
             try {
-                const data = await HoaDonService.GetChiTietHoaDon_byIdHoaDon(phieu.id);
-                setRows(data ?? []);
+                if (laDienThoai) {
+                    // máy không thấy lên đầu
+                    const data = await KhoHangService.GetPhieuKho(phieu.id);
+                    const lst = (data?.chiTiet ?? [])
+                        .map((x) => ({ ...x, id: x.idDonViQuyDoi }))
+                        .sort((a, b) => a.soLuong - b.soLuong);
+                    setRows(lst);
+                } else {
+                    const data = await HoaDonService.GetChiTietHoaDon_byIdHoaDon(phieu.id);
+                    setRows(data ?? []);
+                }
             } finally {
                 setLoading(false);
             }
         })();
-    }, [open, phieu?.id]);
+    }, [open, phieu?.id, laDienThoai]);
+
+    const columnsDienThoai: GridColDef[] = [
+        { field: 'maHangHoa', headerName: 'Mã máy', width: 130, sortable: false },
+        { field: 'tenHangHoa', headerName: 'Tên máy', flex: 1, minWidth: 200, sortable: false },
+        { field: 'imel', headerName: 'IMEI', width: 160, sortable: false },
+        {
+            field: 'trangThaiMay',
+            headerName: 'Trạng thái hiện tại',
+            width: 150,
+            sortable: false,
+            renderCell: (params) => listTrangThai.find((x) => x.value === params.value)?.label ?? ''
+        },
+        {
+            field: 'soLuong',
+            headerName: 'Kết quả',
+            width: 120,
+            align: 'center',
+            headerAlign: 'center',
+            sortable: false,
+            renderCell: (params) =>
+                params.value > 0 ? (
+                    <Typography fontWeight={700} color="#16a34a">
+                        Còn
+                    </Typography>
+                ) : (
+                    <Typography fontWeight={700} color="#dc2626">
+                        Không thấy
+                    </Typography>
+                )
+        }
+    ];
 
     const columns: GridColDef[] = [
         { field: 'maHangHoa', headerName: 'Mã hàng', width: 130, sortable: false },
@@ -119,6 +163,14 @@ export default function ModalChiTietPhieuKho({ open, onClose, phieu }: Props) {
                             {phieu.ghiChuHD}
                         </Typography>
                     )}
+                    {laDienThoai && !loading && (
+                        <Typography mt={1} fontSize={14} fontWeight={700}>
+                            Kiểm {rows.length} máy: còn {rows.filter((x) => x.soLuong > 0).length},{' '}
+                            <span style={{ color: '#dc2626' }}>
+                                không thấy {rows.filter((x) => !(x.soLuong > 0)).length}
+                            </span>
+                        </Typography>
+                    )}
                 </Box>
                 <IconButton onClick={onClose}>
                     <CloseIcon />
@@ -128,12 +180,19 @@ export default function ModalChiTietPhieuKho({ open, onClose, phieu }: Props) {
                 <DataGrid
                     autoHeight
                     rows={rows}
-                    columns={columns}
+                    columns={laDienThoai ? columnsDienThoai : columns}
                     loading={loading}
-                    hideFooter
+                    // kiểm kê điện thoại có thể nhiều máy: phân trang (bản MIT tối đa 100 dòng / trang)
+                    hideFooter={!laDienThoai}
+                    initialState={laDienThoai ? { pagination: { paginationModel: { pageSize: 100 } } } : undefined}
+                    pageSizeOptions={[100]}
                     disableRowSelectionOnClick
                     getRowId={(row) => row.id}
-                    sx={{ '& .MuiDataGrid-columnHeaders': { backgroundColor: '#f5f5f5' } }}
+                    getRowClassName={(params) => (laDienThoai && !(params.row.soLuong > 0) ? 'row-may-khong-thay' : '')}
+                    sx={{
+                        '& .MuiDataGrid-columnHeaders': { backgroundColor: '#f5f5f5' },
+                        '& .row-may-khong-thay': { backgroundColor: '#fef2f2' }
+                    }}
                 />
             </DialogContent>
         </Dialog>

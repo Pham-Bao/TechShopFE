@@ -20,7 +20,8 @@ import {
     FormControl,
     RadioGroup,
     FormControlLabel,
-    Radio
+    Radio,
+    Chip
 } from '@mui/material';
 import { Add, Category, DeleteOutline, LocalOfferOutlined, Search } from '@mui/icons-material';
 // prop for send data from parent to child
@@ -118,6 +119,18 @@ const PageProduct = () => {
         trangThais: listTrangThai.filter((x) => x.value === 1).map((x) => x.value)
     });
     const [soLuongTheoTrangThai, setSoLuongTheoTrangThai] = useState<SoLuongTheoTrangThaiBanHangDto[]>([]);
+
+    // lọc nhanh theo trạng thái bằng chip (bấm là lọc ngay)
+    const toggleTrangThaiLoc = (value: number) => {
+        setFilterPageProduct((prev) => {
+            const cur = prev.trangThais ?? [];
+            return {
+                ...prev,
+                currentPage: 1,
+                trangThais: cur.includes(value) ? cur.filter((x) => x !== value) : [...cur, value]
+            };
+        });
+    };
 
     const GetListHangHoa = async () => {
         const list = await ProductService.Get_DMHangHoaDienThoai(filterPageProduct);
@@ -1109,6 +1122,30 @@ window.onload=function(){
                                         handleKeyDownTextSearch(event);
                                     }}
                                 />
+                            </Grid>
+                            <Grid item xs={12}>
+                                <Stack direction="row" spacing={0.75} sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
+                                    {listTrangThai.map((tt) => {
+                                        const chon = (filterPageProduct.trangThais ?? []).includes(tt.value);
+                                        const soLuong =
+                                            soLuongTheoTrangThai?.find((x) => x.trangThai === tt.value)?.soLuong ?? 0;
+                                        return (
+                                            <Chip
+                                                key={tt.value}
+                                                size="small"
+                                                label={`${tt.label} (${soLuong})`}
+                                                onClick={() => toggleTrangThaiLoc(tt.value)}
+                                                variant={chon ? 'filled' : 'outlined'}
+                                                sx={{
+                                                    fontWeight: 600,
+                                                    backgroundColor: chon ? tt.bg : 'transparent',
+                                                    color: chon ? tt.color : '#9ca3af',
+                                                    borderColor: chon ? tt.color : '#d1d5db'
+                                                }}
+                                            />
+                                        );
+                                    })}
+                                </Stack>
                             </Grid>
                         </Grid>
                     </Grid>

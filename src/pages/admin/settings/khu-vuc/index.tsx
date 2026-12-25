@@ -815,7 +815,7 @@ const PageProduct = () => {
                     </Grid>
                 </Grid>
                 <Grid container item spacing={2} paddingTop={1} columns={13}>
-                    <Grid item lg={3} md={3} sm={4} xs={13} display={window.screen.width <= 600 ? 'none' : ''}>
+                    <Grid item lg={3} md={3} sm={4} xs={13} display={{ xs: 'none', sm: 'block' }}>
                         {filterContent}
                     </Grid>
                     <Grid item lg={10} md={10} sm={9} xs={13}>

@@ -19,7 +19,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { enqueueSnackbar } from 'notistack';
 import { format } from 'date-fns';
 import Cookies from 'js-cookie';
-import { LoaiChungTu } from '../../lib/appconst';
+import { LoaiChungTu, LoaiHangHoa } from '../../lib/appconst';
 import KhoHangService from '../../services/kho_hang/KhoHangService';
 import ProductService from '../../services/product/ProductService';
 import { ModelHangHoaDto, PagedProductSearchDto } from '../../services/product/dto';
@@ -115,6 +115,11 @@ const Page_them_phieu_kiem_ke = () => {
         if (phieu.idLoaiChungTu !== LoaiChungTu.PHIEU_KIEM_KE || phieu.trangThai !== 1) {
             enqueueSnackbar('Phiếu đã hoàn thành, không sửa được', { variant: 'warning' });
             navigate('/phieu-kiem-kes');
+            return;
+        }
+        // phiếu kiểm kê điện thoại: mở đúng màn kiểm kê điện thoại
+        if (phieu.chiTiet.some((x) => x.idLoaiHangHoa === LoaiHangHoa.DIEN_THOAI)) {
+            navigate(`/kiem-ke-dien-thoai/tao-moi?id=${id}`, { replace: true });
             return;
         }
         setMaPhieu(phieu.maHoaDon ?? '');
@@ -387,7 +392,7 @@ const Page_them_phieu_kiem_ke = () => {
                             <ArrowBackIcon />
                         </IconButton>
                         <Typography sx={{ fontWeight: 800, fontSize: 18 }}>
-                            {maPhieu ? `Kiểm kê ${maPhieu}` : 'Lập phiếu kiểm kê'}
+                            {maPhieu ? `Kiểm kê hàng hóa ${maPhieu}` : 'Lập phiếu kiểm kê hàng hóa'}
                         </Typography>
                     </Stack>
                 </Paper>

@@ -474,6 +474,20 @@ export const appRouters: AppRouteProps = {
                             component: LoadableComponent(() => import('../../pages/kho_hang/page_them_phieu_kiem_ke'))
                         },
                         {
+                            path: '/kiem-ke-dien-thoai/tao-moi',
+                            permission: 'Pages.DM_HangHoa',
+                            title: 'Kiểm kê điện thoại',
+                            icon: <BsDot style={{ fontSize: 20 }} />,
+                            iconActive: null,
+                            name: 'taokiemkedienthoai',
+                            showInMenu: false,
+                            isLayout: false,
+                            children: [],
+                            component: LoadableComponent(
+                                () => import('../../pages/kho_hang/page_them_phieu_kiem_ke_dien_thoai')
+                            )
+                        },
+                        {
                             path: '/phieu-kiem-kes',
                             permission: 'Pages.DM_HangHoa',
                             title: 'Kiểm kê',
